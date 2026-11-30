@@ -2,10 +2,24 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { deliveryLabel } from "../src/i18n/delivery.js";
+import { paymentLabel } from "../src/i18n/payments.js";
+import { smartTelegramLabel } from "../src/i18n/smartTelegram.js";
 
 test("Delivery labels cover the customer, courier and logistics flows in four languages", () => {
   for (const key of ["delivery", "logistics", "address", "en_route", "code", "stale", "background", "tariffs", "activate", "deactivate", "resetPassword", "newPassword", "courier_busy", "courier_unavailable"]) {
     for (const language of ["ky", "ru", "en", "tr"]) assert.notEqual(deliveryLabel(language, key), key);
+  }
+});
+
+test("Payment statuses, controls and DEMO notice are available in four languages", () => {
+  for (const key of ["title", "cash", "bank_qr", "pending", "paid", "failed", "expired", "cancelled", "refunded", "confirm", "notice", "refundPending"]) {
+    for (const language of ["ky", "ru", "en", "tr"]) assert.notEqual(paymentLabel(language, key), key);
+  }
+});
+
+test("Telegram delivery states and retry controls are translated in four languages", () => {
+  for (const key of ["queued", "sending", "retrying", "sent", "failed", "unknown", "issues", "rate_limited", "nextAttempt"]) {
+    for (const language of ["ky", "ru", "en", "tr"]) assert.notEqual(smartTelegramLabel(language, key), key);
   }
 });
 

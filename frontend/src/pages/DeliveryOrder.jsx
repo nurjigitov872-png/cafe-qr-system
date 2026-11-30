@@ -1,3 +1,5 @@
+import OrderPayment from "../components/OrderPayment";
+import { paymentsEnabled } from "../config/payments";
 import React, { useCallback } from "react";
 import { Link, useParams } from "react-router-dom";
 import { CafeFrame, CUSTOMER_STATUSES, CUSTOMER_PAYMENTS } from "../components/CustomerUI";
@@ -16,6 +18,7 @@ export default function DeliveryOrder() {
   const token = localStorage.getItem("order_token_" + orderId);
   const loader = useCallback(() => deliveryRequest("/orders/" + orderId, { token }), [orderId, token]);
   const { data: order, error } = useDeliveryData(loader);
+  const paymentFallback = order && <p>{t(CUSTOMER_PAYMENTS[order.paymentStatus] || order.paymentStatus)}</p>;
   return <CafeFrame menuPath="/delivery"><section className="cafe-result-card cafe-tracking">
     <h1>{d("delivery")}</h1>
     {error && <p role="alert">{d("error")}</p>}
@@ -35,7 +38,7 @@ export default function DeliveryOrder() {
       <p>{d("subtotal")} · {money(order.totalAmount - order.deliveryFee)}</p>
       <p>{d("fee")} · {money(order.deliveryFee)}</p>
       <p><strong>{t("Жалпы сумма")} · {money(order.totalAmount)}</strong></p>
-      <p>{t(CUSTOMER_PAYMENTS[order.paymentStatus] || order.paymentStatus)}</p>
+      {paymentsEnabled ? <OrderPayment key={orderId} orderId={orderId} fallback={paymentFallback} /> : paymentFallback}
     </>}
     <Link className="cafe-button cafe-button-outline" to="/delivery">{t("Менюга кайтуу")}</Link>
   </section></CafeFrame>;

@@ -1,6 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
-const { telegramAllowed, pushAllowed } = require("./integrations");
+const { telegramAllowed, pushAllowed, smartTelegramConfig } = require("./integrations");
 const fail = field => { throw new Error("Backend configuration rejected: " + field); };
 const present = value => typeof value === "string" && value.trim().length > 0;
 const loopback = host => host === "localhost" || host === "[::1]" || host === "127.0.0.1";
@@ -30,9 +30,13 @@ function validateEnvironment(env) {
   if (!present(env.ADMIN_USERNAME) || !present(env.ADMIN_PASSWORD) || env.ADMIN_PASSWORD.length < 12) fail("admin credentials");
   const port = Number(env.PORT || 10000);
   if (!Number.isInteger(port) || port < 1 || port > 65535) fail("PORT");
-  for (const flag of ["TELEGRAM_ENABLED", "WEB_PUSH_ENABLED", "PUSH_TEST_ENABLED"]) {
+  for (const flag of ["TELEGRAM_ENABLED", "WEB_PUSH_ENABLED", "PUSH_TEST_ENABLED", "SMART_PAYMENT_ENABLED", "SMART_TELEGRAM_ENABLED"]) {
     if (env[flag] !== undefined && !["true", "false"].includes(env[flag])) fail(flag);
   }
+  if (appEnv === "staging" && env.SMART_PAYMENT_ENABLED === "true" &&
+      !/^[a-f0-9]{64}$/i.test(env.SMART_PAYMENT_DEMO_WEBHOOK_SECRET || "")) fail("SMART_PAYMENT_DEMO_WEBHOOK_SECRET");
+  if (appEnv === "staging" && env.SMART_TELEGRAM_ENABLED === "true" &&
+      !smartTelegramConfig(env)) fail("SMART_TELEGRAM staging bot and group");
   if (env.PUSH_LAB_ENABLE_REAL_PUSH === "true") fail("push-lab cannot run as the main backend");
   const telegramKeys = ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"];
   const pushKeys = ["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"];

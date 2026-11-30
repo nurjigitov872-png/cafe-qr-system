@@ -1,3 +1,5 @@
+import OrderPayment from "../components/OrderPayment";
+import { paymentsEnabled } from "../config/payments";
 import { deliveryEnabled } from "../config/delivery";
 import { smartKitchenEnabled } from "../config/kitchen";
 import { kitchenLabel } from "../i18n/kitchen";
@@ -25,6 +27,13 @@ export default function MyOrderPage({
     orderId: routeId
   } = useParams();
   const orderId = orderIdOverride ?? routeId;
+  const renderPayment = order => {
+    const fallback = <div className="cafe-payment-state">
+      <span>{t(CUSTOMER_PAYMENTS[order.paymentMethod] || t("Төлөм ыкмасы"))}</span>
+      <strong>{t(CUSTOMER_PAYMENTS[order.paymentStatus] || t("Төлөм статусу белгисиз"))}</strong>
+    </div>;
+    return paymentsEnabled ? <OrderPayment key={orderId} orderId={orderId} fallback={fallback} /> : fallback;
+  };
   const [order, setOrder] = useState(null),
     [loading, setLoading] = useState(true),
     [error, setError] = useState(""),
@@ -86,5 +95,5 @@ export default function MyOrderPage({
             dinein: t("Залда"),
             takeaway: t("Алып кетүү"),
             delivery: t("Жеткирүү")
-          }[order.orderType] || ""}</p><ul className="cafe-tracking-items">{(order.items || []).map((item, index) => <li key={index}><div><strong>{localizedField(item, "name", language)} × {item.qty}</strong>{Object.keys(item.selectedOptions || {}).length > 0 && <small>{Object.entries(item.selectedOptions).map(([key, value]) => key + ": " + value).join(" · ")}</small>}</div><span>{money(item.price * item.qty)}</span></li>)}</ul>{order.comment && <p className="cafe-tracking-comment"><strong>{t("Комментарий: ")}</strong>{order.comment}</p>}<div className="cafe-cart-total"><span>{t("Жалпы сумма")}</span><strong>{money(order.totalAmount)}</strong></div><div className="cafe-payment-state"><span>{t(CUSTOMER_PAYMENTS[order.paymentMethod] || t("Төлөм ыкмасы"))}</span><strong>{t(CUSTOMER_PAYMENTS[order.paymentStatus] || t("Төлөм статусу белгисиз"))}</strong></div>{paymentReturn && order.paymentStatus !== "paid" && <p className="cafe-payment-note">{t("Төлөмдүн ийгиликтүү аяктаганы азырынча ырасталган жок. Официанттан тактап алыңыз.")}</p>}</>}<div className="cafe-result-actions">{orderId && <button className="cafe-button cafe-button-outline" disabled={loading || cancelLoading} onClick={load}>{t("Статусту жаңыртуу")}</button>}{order?.status === "pending" && <button className="cafe-button cafe-button-danger" onClick={cancel} disabled={cancelLoading || loading}>{cancelLoading ? t("Жокко чыгарылууда…") : t("Заказды жокко чыгаруу")}</button>}<Link className="cafe-button cafe-button-primary" to={pickupPath || "/table/" + table}>{t("Менюга кайтуу")}<CafeIcon name="arrow" /></Link></div></section></CafeFrame>;
+          }[order.orderType] || ""}</p><ul className="cafe-tracking-items">{(order.items || []).map((item, index) => <li key={index}><div><strong>{localizedField(item, "name", language)} × {item.qty}</strong>{Object.keys(item.selectedOptions || {}).length > 0 && <small>{Object.entries(item.selectedOptions).map(([key, value]) => key + ": " + value).join(" · ")}</small>}</div><span>{money(item.price * item.qty)}</span></li>)}</ul>{order.comment && <p className="cafe-tracking-comment"><strong>{t("Комментарий: ")}</strong>{order.comment}</p>}<div className="cafe-cart-total"><span>{t("Жалпы сумма")}</span><strong>{money(order.totalAmount)}</strong></div>{renderPayment(order)}{paymentReturn && order.paymentStatus !== "paid" && <p className="cafe-payment-note">{t("Төлөмдүн ийгиликтүү аяктаганы азырынча ырасталган жок. Официанттан тактап алыңыз.")}</p>}</>}<div className="cafe-result-actions">{orderId && <button className="cafe-button cafe-button-outline" disabled={loading || cancelLoading} onClick={load}>{t("Статусту жаңыртуу")}</button>}{order?.status === "pending" && <button className="cafe-button cafe-button-danger" onClick={cancel} disabled={cancelLoading || loading}>{cancelLoading ? t("Жокко чыгарылууда…") : t("Заказды жокко чыгаруу")}</button>}<Link className="cafe-button cafe-button-primary" to={pickupPath || "/table/" + table}>{t("Менюга кайтуу")}<CafeIcon name="arrow" /></Link></div></section></CafeFrame>;
 }

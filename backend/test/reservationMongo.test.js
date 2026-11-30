@@ -9,7 +9,7 @@ const { createServer } = require("node:net");
 const mongoose = require("mongoose");
 
 const executable = process.env.RESERVATION_TEST_MONGOD;
-test("isolated MongoDB enforces reservation, pickup and delivery concurrency, access and order rules", { skip: !executable, timeout: 90_000 }, async () => {
+test("isolated MongoDB enforces booking, delivery, payment and notification rules", { skip: !executable, timeout: 90_000 }, async t => {
   const socket = createServer();
   await new Promise(resolve => socket.listen(0, "127.0.0.1", resolve));
   const { port } = socket.address();
@@ -108,6 +108,9 @@ test("isolated MongoDB enforces reservation, pickup and delivery concurrency, ac
     const events = [];
     const socketEvents = [];
     const pickupApp = express();
+    const paymentRoutes = require("../src/routes/paymentRoutes");
+    pickupApp.use("/payments", paymentRoutes);
+    pickupApp.use("/smart-telegram", require("../src/routes/smartTelegramRoutes"));
     pickupApp.use(express.json());
     pickupApp.set("pickupReady", true);
     let orderClock = Date.parse(day + "T12:00:00+06:00");
@@ -419,6 +422,248 @@ test("isolated MongoDB enforces reservation, pickup and delivery concurrency, ac
     assert.ok(currentOrders.orders.some(order => order._id === nextOrder._id && order.deliveryState === "assigned"));
     assert.equal((await call(couriersPath + "/" + profiles[winnerIndex]._id, "DELETE", null, stagingAdmin)).status, 204);
     assert.equal((await call(runnerPath, "GET", null, assignedCourier)).status, 403);
+
+    await t.test("SMART PAYMENT authenticates settlement and keeps one payment per order", async () => {
+      assert.equal((await call("/payments/admin", "GET", null, stagingAdmin)).status, 404);
+      process.env.SMART_PAYMENT_ENABLED = "true";
+      const webhookKey = crypto.randomBytes(32);
+      process.env.SMART_PAYMENT_DEMO_WEBHOOK_SECRET = webhookKey.toString("hex");
+      await paymentRoutes.initializePayments();
+      pickupApp.set("paymentsReady", true);
+      const qrKey = crypto.randomUUID();
+      const qrInput = { ...checkout, tableNumber: 1, paymentMethod: "online" };
+      const newlyCreated = await Promise.all([
+        call("/orders", "POST", qrInput, null, qrKey),
+        call("/pickup", "POST", checkout, null, crypto.randomUUID()),
+        call("/delivery/orders", "POST", deliveryInput, null, crypto.randomUUID()),
+        call("/orders", "POST", qrInput, null, qrKey),
+      ]);
+      assert.deepEqual([newlyCreated[0].status, newlyCreated[3].status].sort(), [200, 201]);
+      assert.deepEqual(newlyCreated.slice(1, 3).map(response => response.status), [201, 201]);
+      const receipts = await Promise.all(newlyCreated.slice(0, 3).map(response => response.json()));
+      assert.equal((await newlyCreated[3].json()).order._id, receipts[0].order._id);
+      assert.ok(receipts.every(receipt => receipt.order.payment === undefined && receipt.order.paymentStatus === "pending"));
+      const [qr, pickupPayment, deliveryPayment] = receipts;
+      const retryQr = await call("/orders", "POST", qrInput, null, qrKey);
+      assert.equal(retryQr.status, 200);
+      assert.equal((await retryQr.json()).order._id, qr.order._id);
+      assert.equal((await call("/orders", "POST", { ...qrInput, tableNumber: 2 }, null, qrKey)).status, 409);
+      const paymentPath = receipt => "/payments/orders/" + receipt.order._id;
+      const readPayment = async receipt => {
+        const response = await call(paymentPath(receipt), "GET", null, receipt.orderToken);
+        assert.equal(response.status, 200);
+        return response.json();
+      };
+      const payments = await Promise.all(receipts.map(readPayment));
+      assert.deepEqual(payments.map(item => item.amount), [9000, 9000, 19000]);
+      assert.deepEqual(payments.map(item => item.channel), ["qr", "pickup", "delivery"]);
+      assert.equal(new Set(payments.map(item => item.id)).size, 3);
+      assert.ok(payments.every(item => item.status === "pending" && item.history === undefined));
+      assert.equal((await call(paymentPath(qr), "GET", null, pickupPayment.orderToken)).status, 403);
+      const cashPath = "/payments/admin/" + qr.order._id + "/cash";
+      assert.equal((await call(cashPath, "POST", null, qr.orderToken)).status, 403);
+      const confirmations = await Promise.all([1, 2].map(() => call(cashPath, "POST", { amount: 1 }, stagingAdmin)));
+      assert.deepEqual(confirmations.map(response => response.status), [200, 200]);
+      assert.equal((await readPayment(qr)).status, "paid");
+      assert.equal((await call("/orders/" + qr.order._id + "/cancel", "PATCH", null, qr.orderToken)).status, 200);
+      const cancelledPaid = await readPayment(qr);
+      assert.equal(cancelledPaid.orderCancelled, true);
+      assert.equal(cancelledPaid.status, "paid");
+
+      const providerPath = paymentPath(pickupPayment) + "/provider";
+      const selection = { provider: "mbank", amount: 1, status: "paid" };
+      assert.equal((await call(providerPath, "PUT", selection, pickupPayment.orderToken)).status, 200);
+      assert.equal((await call(providerPath, "PUT", { provider: "cash" }, pickupPayment.orderToken)).status, 409);
+      const demo = await readPayment(pickupPayment);
+      assert.equal(demo.demo, true);
+      assert.equal(demo.status, "pending");
+      assert.equal(demo.amount, 9000);
+      assert.equal((await call(paymentPath(deliveryPayment) + "/provider", "PUT", { provider: "o_dengi" }, deliveryPayment.orderToken)).status, 200);
+
+      function webhook(provider, payload, { signed = true, age = 0 } = {}) {
+        const raw = JSON.stringify(payload);
+        const timestamp = String(Math.floor(Date.now() / 1000) - age);
+        const signature = signed
+          ? crypto.createHmac("sha256", webhookKey).update(provider + "." + timestamp + "." + raw).digest("hex")
+          : "0".repeat(64);
+        return fetch(pickupBase + "/payments/demo/webhook/" + provider, {
+          method: "POST", body: raw, headers: {
+            "Content-Type": "application/json", "X-Payment-Timestamp": timestamp, "X-Payment-Signature": signature,
+          },
+        });
+      }
+      const paid = { paymentId: demo.id, amount: demo.amount, currency: "KGS", status: "paid", eventId: crypto.randomUUID() };
+      assert.equal((await webhook("mbank", paid, { signed: false })).status, 401);
+      assert.equal((await webhook("mbank", paid, { age: 301 })).status, 401);
+      assert.equal((await webhook("mbank", { ...paid, amount: demo.amount + 1 })).status, 409);
+      assert.equal((await webhook("mbank", { ...paid, currency: "USD" })).status, 401);
+      assert.equal((await readPayment(pickupPayment)).status, "pending");
+      assert.equal((await webhook("o_dengi", paid)).status, 409);
+      const duplicate = await Promise.all([webhook("mbank", paid), webhook("mbank", paid)]);
+      assert.deepEqual(duplicate.map(response => response.status), [204, 204]);
+      assert.equal((await webhook("mbank", { ...paid, eventId: crypto.randomUUID() })).status, 409);
+      const settledDemo = await readPayment(pickupPayment);
+      assert.equal(settledDemo.status, "paid");
+      assert.equal(settledDemo.demo, true);
+      const legacyPickup = await (await call("/orders/" + pickupPayment.order._id, "GET", null, pickupPayment.orderToken)).json();
+      assert.equal(legacyPickup.paymentStatus, "pending");
+      assert.equal((await call("/orders/" + pickupPayment.order._id + "/cancel", "PATCH", null, pickupPayment.orderToken)).status, 200);
+      const cancelledDemo = await readPayment(pickupPayment);
+      assert.equal(cancelledDemo.orderCancelled, true);
+      assert.equal(cancelledDemo.status, "paid");
+      assert.equal(cancelledDemo.demo, true);
+      const otherEvent = { ...paid, paymentId: payments[2].id, amount: payments[2].amount, status: "failed" };
+      assert.equal((await webhook("o_dengi", otherEvent)).status, 409);
+      assert.equal((await webhook("o_dengi", { ...otherEvent, eventId: crypto.randomUUID() })).status, 204);
+      assert.equal((await readPayment(deliveryPayment)).status, "failed");
+      assert.equal((await webhook("mbank", { ...paid, status: "refunded", eventId: crypto.randomUUID() })).status, 204);
+      assert.equal((await readPayment(pickupPayment)).status, "refunded");
+      assert.equal((await webhook("mbank", paid)).status, 204);
+
+      const cancelledQr = await (await call("/orders", "POST", { ...checkout, tableNumber: 1 })).json();
+      assert.equal((await call("/orders/" + cancelledQr.order._id + "/cancel", "PATCH", null, cancelledQr.orderToken)).status, 200);
+      assert.equal((await readPayment(cancelledQr)).status, "cancelled");
+      assert.equal((await call("/payments/admin/" + cancelledQr.order._id + "/cash", "POST", null, stagingAdmin)).status, 409);
+
+      const expiredQr = await (await call("/orders", "POST", { ...checkout, tableNumber: 1 })).json();
+      assert.equal((await call(paymentPath(expiredQr) + "/provider", "PUT", { provider: "bank_qr" }, expiredQr.orderToken)).status, 200);
+      await Order.updateOne({ _id: expiredQr.order._id }, { $set: { "payment.expiresAt": new Date(Date.now() - 1) } });
+      const expired = await readPayment(expiredQr);
+      assert.equal(expired.status, "expired");
+      assert.equal((await webhook("bank_qr", { ...paid, paymentId: expired.id, amount: expired.amount, eventId: crypto.randomUUID() })).status, 409);
+
+      assert.equal((await call("/payments/admin", "GET", null, qr.orderToken)).status, 403);
+      const dashboard = await (await call("/payments/admin", "GET", null, stagingAdmin)).json();
+      assert.equal(dashboard.payments.find(payment => payment.id === payments[0].id).history.length, 1);
+      assert.equal(dashboard.payments.find(payment => payment.id === demo.id).history.length, 2);
+      assert.deepEqual(dashboard.totals.map(entry => entry._id.status).sort(), ["cancelled", "expired", "failed", "paid", "refunded"]);
+
+      process.env.APP_ENV = "production";
+      try { assert.equal((await call("/payments/admin", "GET", null, stagingAdmin)).status, 404); }
+      finally { process.env.APP_ENV = "staging"; }
+    });
+
+    await t.test("TELEGRAM SMART BOT persists orders and safely retries definite rejection", async () => {
+      const telegram = require("../src/utils/smartTelegram");
+      const { smartTelegramConfig } = require("../src/config/integrations");
+      const originalFetch = global.fetch;
+      const env = {
+        SMART_TELEGRAM_ENABLED: "true",
+        SMART_TELEGRAM_BOT_TOKEN: "12345:synthetic",
+        SMART_TELEGRAM_CHAT_ID: "-10000001",
+        SMART_TELEGRAM_PRODUCTION_BOT_ID: "54321",
+        SMART_TELEGRAM_PRODUCTION_CHAT_ID: "-10000002",
+      };
+      Object.assign(process.env, env);
+      const sent = [];
+      let outcome = "unknown";
+      try {
+        global.fetch = async (url, options) => {
+          if (url.startsWith(pickupBase + "/")) return originalFetch(url, options);
+          assert.equal(url, "https://api.telegram.org/bot" + env.SMART_TELEGRAM_BOT_TOKEN + "/sendMessage");
+          assert.equal(options.redirect, "error");
+          sent.push(JSON.parse(options.body));
+          if (outcome === "unknown") throw Error("Telegram unavailable");
+          if (outcome === "rate_limited") return Response.json({ ok: false, error_code: 429, parameters: { retry_after: 120 } }, { status: 429 });
+          if (outcome === "rejected") return Response.json({ ok: false, error_code: 403 }, { status: 403 });
+          return Response.json({ ok: true });
+        };
+
+        assert.equal(smartTelegramConfig({ ...process.env, SMART_TELEGRAM_PRODUCTION_BOT_ID: "012345" }), null);
+        assert.equal(smartTelegramConfig({ ...process.env, SMART_TELEGRAM_PRODUCTION_CHAT_ID: "-010000001" }), null);
+        assert.equal(smartTelegramConfig({ ...process.env, TELEGRAM_BOT_TOKEN: "12345:another-token" }), null);
+
+        const created = await call("/orders", "POST", { ...checkout, tableNumber: 1, comment: "PRIVATE_COMMENT" });
+        assert.equal(created.status, 201);
+        const receipt = await created.json();
+        const id = receipt.order._id;
+        const entity = {
+          _id: id, channel: "delivery", status: "served", tableNumber: 12,
+          name: "PRIVATE_NAME", phone: "PRIVATE_PHONE", address: "PRIVATE_ADDRESS",
+          deliveryCode: "PRIVATE_CODE", comment: "PRIVATE_COMMENT",
+        };
+        // The route queues its own event, and duplicate attempts share the same durable key.
+        await Promise.all([telegram.publish("order.new", entity), telegram.publish("order.new", entity)]);
+        await Promise.all([telegram.processQueue(), telegram.processQueue()]);
+        await telegram.processQueue();
+        assert.equal(sent.length, 1);
+        assert.match(sent[0].text, /^\[STAGING\]/);
+        assert.doesNotMatch(sent[0].text, /PRIVATE/);
+        assert.equal(sent[0].chat_id, env.SMART_TELEGRAM_CHAT_ID);
+        assert.ok(await Order.exists({ _id: id }));
+        assert.equal((await call("/orders/" + id, "GET", null, receipt.orderToken)).status, 200);
+
+        const queue = mongoose.connection.collection("smartTelegramEvents");
+        const throttle = mongoose.connection.collection("smartTelegramThrottle");
+        const adminPath = "/smart-telegram/admin";
+        assert.equal((await call(adminPath)).status, 401);
+        assert.equal((await call(adminPath, "GET", null, receipt.orderToken)).status, 403);
+        const list = async path => {
+          const report = await call(path, "GET", null, stagingAdmin);
+          assert.equal(report.status, 200);
+          assert.equal(report.headers.get("cache-control"), "no-store");
+          return (await report.json()).notifications;
+        };
+        const [unknown] = await list(adminPath + "?issues=true");
+        assert.equal(unknown.state, "unknown");
+        assert.equal(unknown.attempts, 1);
+        assert.equal(unknown.text, undefined);
+        assert.equal(unknown.chat_id, undefined);
+        assert.equal(unknown.lease, undefined);
+
+        outcome = "rate_limited";
+        await Promise.all([telegram.publish("courier.delivered", entity), telegram.publish("courier.delivered", entity)]);
+        await telegram.processQueue();
+        const retry = (await list(adminPath + "?issues=true")).find(event => event.kind === "courier.delivered");
+        assert.equal(retry.state, "retrying");
+        assert.equal(retry.attempts, 1);
+        assert.ok(Date.parse(retry.nextAttemptAt) > Date.now() + 100_000);
+        await telegram.processQueue();
+        assert.equal(sent.length, 2);
+        await queue.updateOne({ _id: retry._id }, { $set: { nextAttemptAt: new Date(0) } });
+        await throttle.updateOne({ _id: env.SMART_TELEGRAM_CHAT_ID }, { $set: { blockedUntil: new Date(0) } });
+        outcome = "sent";
+        await Promise.all([telegram.processQueue(), telegram.processQueue()]);
+        assert.equal(sent.length, 3);
+        const delivered = (await list(adminPath)).find(event => event.kind === retry.kind);
+        assert.equal(delivered.state, "sent");
+        assert.equal(delivered.attempts, 2);
+        assert.equal((await list(adminPath + "?issues=true")).some(event => event._id === retry._id), false);
+
+        outcome = "rejected";
+        await telegram.publish("courier.en_route", entity);
+        await telegram.processQueue();
+        await telegram.processQueue();
+        assert.equal(sent.length, 4);
+        assert.equal((await list(adminPath + "?issues=true")).find(event => event.kind === "courier.en_route").state, "failed");
+
+        outcome = "rate_limited";
+        await telegram.publish("reservation.new", entity);
+        await queue.updateOne({ kind: "reservation.new" }, { $set: { attempts: 3 } });
+        await telegram.processQueue();
+        const exhausted = (await list(adminPath + "?issues=true")).find(event => event.kind === "reservation.new");
+        assert.equal(exhausted.state, "failed");
+        assert.equal(exhausted.attempts, 4);
+        assert.equal(exhausted.nextAttemptAt, undefined);
+
+        await telegram.publish("reservation.confirmed", entity);
+        await queue.updateOne({ kind: "reservation.confirmed" }, { $set: { state: "sending", leaseUntil: new Date(0) } });
+        await telegram.processQueue();
+        assert.equal((await list(adminPath + "?issues=true")).find(event => event.kind === "reservation.confirmed").state, "unknown");
+        assert.equal(sent.length, 5);
+
+        process.env.APP_ENV = "production";
+        await telegram.publish("reservation.cancelled", entity);
+        await telegram.processQueue();
+        assert.equal((await call(adminPath)).status, 404);
+        assert.equal(sent.length, 5);
+        assert.equal(await queue.countDocuments({ kind: "reservation.cancelled" }), 0);
+      } finally {
+        global.fetch = originalFetch;
+        process.env.APP_ENV = "staging";
+        for (const key of Object.keys(env)) delete process.env[key];
+      }
+    });
   } finally {
     if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
     await mongoose.disconnect();

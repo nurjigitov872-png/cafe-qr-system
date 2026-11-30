@@ -19,6 +19,10 @@ import { reservationsEnabled } from "./config/reservations";
 import ReservationPage from "./pages/ReservationPage";
 import AdminReservations from "./pages/AdminReservations";
 import AdminDelivery from "./pages/AdminDelivery";
+import AdminPayments from "./pages/AdminPayments";
+import AdminSmartTelegram from "./pages/AdminSmartTelegram";
+import { smartTelegramEnabled } from "./config/smartTelegram";
+import { paymentsEnabled } from "./config/payments";
 import CourierPage from "./pages/CourierPage";
 import DeliveryOrder from "./pages/DeliveryOrder";
 import { deliveryEnabled } from "./config/delivery";
@@ -38,6 +42,8 @@ export default function App() {
       {deliveryEnabled && <Route path="/delivery" element={<MenuPage key="delivery-menu" delivery />} />}
       {deliveryEnabled && <Route path="/delivery/order/:orderId" element={<DeliveryOrder />} />}
       {deliveryEnabled && <Route path="/courier" element={<CourierPage />} />}
+      {smartTelegramEnabled && <Route path="/admin/telegram" element={<RequireAdmin><AdminSmartTelegram /></RequireAdmin>} />}
+      {paymentsEnabled && <Route path="/admin/payments" element={<RequireAdmin><AdminPayments /></RequireAdmin>} />}
       {deliveryEnabled && <Route path="/admin/logistics" element={<RequireAdmin><AdminDelivery /></RequireAdmin>} />}
       {pickupEnabled && <Route path="/pickup" element={<MenuPage key="pickup-menu" pickup />} />}
       {reservationsEnabled && <Route path="/reservation" element={<ReservationPage />} />}

@@ -1,4 +1,5 @@
 const express = require("express");
+const telegram = require("../utils/smartTelegram");
 const Order = require("../models/Order");
 const { requireAdmin, signToken } = require("../middleware/auth");
 const { BookingError } = require("../utils/bookingTime");
@@ -32,6 +33,7 @@ function handle(action) {
 async function publish(req, kind, order) {
   const io = req.app.get("io");
   io?.to(["admin", "kitchen"]).emit(kind === "order.new" ? "order:new" : "order:updated", order);
+  void telegram.publish(kind, order);
   await req.app.get("notifications")?.publish(kind, order);
 }
 

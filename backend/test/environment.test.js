@@ -35,7 +35,7 @@ test("remote settings require explicit host/database, flags, credentials and HTT
   for (const appEnv of ["staging", "production"]) {
     const env = remote(appEnv); assert.equal(validateEnvironment(env).appEnv, appEnv);
     for (const change of [{ MONGO_EXPECTED_HOST: "other.invalid" }, { MONGO_EXPECTED_DATABASE: "other" }, { NODE_ENV: "development" }, { TELEGRAM_ENABLED: undefined }, { TELEGRAM_BOT_TOKEN: "PRIVATE_CREDENTIAL_93849" }, { WEB_PUSH_ENABLED: "true" }, { CLIENT_URL: "http://localhost:5173" }, { JWT_SECRET: local().JWT_SECRET }]) assert.throws(() => validateEnvironment({ ...env, ...change }));
-    assert.equal(validateEnvironment({ ...env, TELEGRAM_ENABLED: "true", TELEGRAM_BOT_TOKEN: "FAKE", TELEGRAM_CHAT_ID: "FAKE" }).telegramEnabled, true);
+    assert.equal(validateEnvironment({ ...env, TELEGRAM_ENABLED: "true", TELEGRAM_BOT_TOKEN: "FAKE", TELEGRAM_CHAT_ID: "FAKE" }).telegramEnabled, appEnv === "production");
   }
   assert.throws(() => validateEnvironment({ ...remote("staging"), MONGO_URI: remote("production").MONGO_URI, MONGO_EXPECTED_DATABASE: "cafe_production" }));
 });

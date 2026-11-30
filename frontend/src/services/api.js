@@ -57,11 +57,12 @@ const orderHeaders = (id) => {
   return token ? { Authorization: "Bearer " + token } : {};
 };
 
-export const createOrder = async (orderData) => {
+export const createOrder = async (orderData, requestId) => {
   const res = await request(`${API_URL}/orders`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
+      ...(requestId && { "Idempotency-Key": requestId }),
     },
     body: JSON.stringify(orderData),
   });

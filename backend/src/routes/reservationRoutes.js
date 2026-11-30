@@ -1,4 +1,5 @@
 const express = require("express");
+const telegram = require("../utils/smartTelegram");
 const DiningTable = require("../models/DiningTable");
 const FloorPlan = require("../models/FloorPlan");
 const Reservation = require("../models/Reservation");
@@ -89,6 +90,7 @@ router.post("/", handle(async (req, res) => {
   const table = await DiningTable.findOne({ number: tableNumber, active: true, capacity: { $gte: count } }).lean();
   if (!table) throw new BookingError(409, "conflict");
   const reservation = await createReservation(table, count, window, cleanName, cleanPhone);
+  void telegram.publish("reservation.new", reservation);
   res.status(201).json({ reservation: view(reservation), token: signToken({ role: "reservation" }, reservation._id) });
 }));
 
@@ -110,7 +112,9 @@ router.get("/admin/calendar", requireAdmin, handle(async (req, res) => {
 
 router.patch("/admin/:id", requireAdmin, handle(async (req, res) => {
   if (!safeId.test(req.params.id) || !["confirmed", "cancelled"].includes(req.body?.status)) throw new BookingError(400, "invalid");
-  res.json(view(await changeReservation(req.params.id, req.body.status)));
+  const reservation = await changeReservation(req.params.id, req.body.status);
+  void telegram.publish("reservation." + reservation.status, reservation);
+  res.json(view(reservation));
 }));
 
 router.get("/:id", handle(async (req, res) => {
@@ -123,7 +127,9 @@ router.get("/:id", handle(async (req, res) => {
 
 router.patch("/:id/cancel", handle(async (req, res) => {
   requireReservation(req);
-  res.json(view(await changeReservation(req.params.id, "cancelled")));
+  const reservation = await changeReservation(req.params.id, "cancelled");
+  void telegram.publish("reservation.cancelled", reservation);
+  res.json(view(reservation));
 }));
 
 module.exports = router;

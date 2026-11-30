@@ -1,5 +1,18 @@
 const mongoose = require("mongoose");
 
+const { enabled, newPayment, statuses, providers } = require("../utils/paymentPolicy");
+const paymentSchema = new mongoose.Schema({
+  id: { type: String, required: true },
+  amount: { type: Number, required: true },
+  currency: { type: String, enum: ["KGS"], required: true },
+  provider: { type: String, enum: Object.keys(providers), required: true },
+  status: { type: String, enum: statuses, required: true },
+  providerLocked: Boolean,
+  expiresAt: Date,
+  history: [new mongoose.Schema({ eventId: String, status: String, at: Date, source: String, actor: String }, { _id: false })],
+}, { _id: false });
+
+
 const orderItemSchema = new mongoose.Schema(
   {
     productId: { type: mongoose.Schema.Types.ObjectId, ref: "Product" },
@@ -57,6 +70,9 @@ const orderSchema = new mongoose.Schema(
       enum: ["cash", "online", "card_online"],
       default: "cash",
     },
+    payment: paymentSchema,
+    qrPaymentRequest: { type: String, select: false },
+    qrPaymentFingerprint: { type: String, select: false },
     paymentStatus: {
       type: String,
       enum: ["pending", "paid", "failed"],
@@ -69,7 +85,14 @@ const orderSchema = new mongoose.Schema(
     },
     totalAmount: { type: Number, required: true, default: 0 },
   },
-  { timestamps: true }
+  { timestamps: true, toJSON: { transform(_doc, result) { delete result.payment; delete result.qrPaymentRequest; delete result.qrPaymentFingerprint; return result; } } }
 );
+
+orderSchema.pre("validate", function () {
+  if (this.isNew && enabled() && !this.payment) {
+    this.payment = newPayment(this.totalAmount);
+    this.paymentMethod = "cash";
+  }
+});
 
 module.exports = mongoose.model("Order", orderSchema);

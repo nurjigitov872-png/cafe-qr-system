@@ -1,4 +1,5 @@
 const express = require("express");
+const telegram = require("../utils/smartTelegram");
 const bcrypt = require("bcryptjs");
 const crypto = require("node:crypto");
 const mongoose = require("mongoose");
@@ -67,7 +68,10 @@ router.post("/quote", handle(async (req, res) => res.json(service.quote(service.
 
 router.post("/orders", handle(async (req, res) => {
   const { order, created } = await service.checkout(req.body, req.get("Idempotency-Key"), orderNow(req), req.app.get("restaurantOrderHours"));
-  if (created) emit(req, order, "delivery:updated", "order:new");
+  if (created) {
+    emit(req, order, "delivery:updated", "order:new");
+    void telegram.publish("order.new", order);
+  }
   res.status(created ? 201 : 200).json({ order: service.view(order), orderToken: signToken({ role: "customer" }, order._id) });
 }));
 
@@ -86,6 +90,7 @@ router.get("/orders/:id", requireOrderAccess, handle(async (req, res) => {
 
 router.patch("/orders/:id/cancel", requireOrderAccess, handle(async (req, res) => {
   const order = await service.cancel(req.params.id, req.auth.role === "customer");
+  void telegram.publish("order.status", order);
   emit(req, order, "delivery:updated", "order:updated");
   res.json(service.view(order));
 }));
@@ -116,6 +121,7 @@ router.get("/admin/orders", requireAdmin, handle(async (req, res) => {
 
 router.patch("/admin/orders/:id/assign", requireAdmin, handle(async (req, res) => {
   const order = await service.assign(req.params.id, req.body?.courierId, req.body?.revision);
+  void telegram.publish("courier.assigned", order);
   emit(req, order, "delivery:updated");
   res.json(service.view(order));
 }));
@@ -221,6 +227,8 @@ router.get("/courier/orders", courierOnly, handle(async (req, res) => {
 router.patch("/courier/orders/:id/state", courierOnly, handle(async (req, res) => {
   const code = typeof req.body?.code === "string" ? req.body.code.trim().toUpperCase() : undefined;
   const order = await service.advance(req.params.id, req.courier._id, req.body?.state, code);
+  if (["en_route", "delivered"].includes(order.deliveryState)) void telegram.publish("courier." + order.deliveryState, order);
+  if (order.deliveryState === "delivered") void telegram.publish("order.status", order);
   emit(req, order, "delivery:updated", "order:updated");
   res.json(service.view(order));
 }));

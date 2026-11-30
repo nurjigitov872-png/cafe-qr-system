@@ -22,6 +22,7 @@ import CategoryTabs from "../components/CategoryTabs";
 import CartDrawer from "../components/CartDrawer";
 import ProductCard from "../components/ProductCard";
 import { CafeBrand, CafeEmpty, CafeIcon, CafePreferences } from "../components/CustomerUI";
+import { paymentsEnabled } from "../config/payments";
 import { createOrder, createPaymentSession, createWaiterCall, fetchProducts } from "../services/api";
 import { productPrice, orderPayload } from "../utils/customerData";
 export default function MenuPage({ pickup = false, delivery = false }) {
@@ -51,6 +52,7 @@ export default function MenuPage({ pickup = false, delivery = false }) {
     [calling, setCalling] = useState(false);
   const [pickupDetails, setPickupDetails] = useState(() => pickup ? { name: "", phone: "" } : null);
   const pickupKey = useRef(null);
+  const qrRequest = useRef(null);
   const [deliveryDetails, setDeliveryDetails] = useState({ name: "", phone: "", address: "", house: "", apartment: "", entrance: "", comment: "", point: null });
   const [deliveryZone, setDeliveryZone] = useState(null);
   const [deliveryQuote, setDeliveryQuote] = useState(null);
@@ -191,12 +193,24 @@ export default function MenuPage({ pickup = false, delivery = false }) {
         navigate("/my-order/" + order._id);
         return;
       }
-      const response = await createOrder(orderPayload(tableId, cartItems, note, orderType, paymentMethod));
+      const payload = orderPayload(tableId, cartItems, note, orderType, paymentMethod);
+      if (paymentsEnabled) {
+        const snapshot = JSON.stringify(payload);
+        if (qrRequest.current?.snapshot !== snapshot) qrRequest.current = { snapshot, id: crypto.randomUUID() };
+      }
+      const response = await createOrder(payload, qrRequest.current?.id);
       const order = response?.order || response;
       if (!order?._id) throw new Error("Missing order");
+      qrRequest.current = null;
       localStorage.setItem("lastOrderId", order._id);
       localStorage.setItem("lastOrderTable", String(Number(tableId) || 1));
       setCartOpen(false);
+      if (paymentsEnabled) {
+        setCartItems([]);
+        setNote("");
+        navigate("/my-order/" + order._id);
+        return;
+      }
       if (paymentMethod === "online") {
         try {
           const payment = await createPaymentSession(order._id);

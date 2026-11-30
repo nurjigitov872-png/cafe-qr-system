@@ -1,0 +1,39 @@
+const { createHmac, timingSafeEqual, randomUUID } = require("node:crypto");
+
+const enabled = (env = process.env) => env.APP_ENV === "staging" && env.SMART_PAYMENT_ENABLED === "true";
+const providers = Object.freeze({
+  cash: { demo: false },
+  mbank: demoAdapter(),
+  o_dengi: demoAdapter(),
+  bank_qr: demoAdapter(),
+});
+const statuses = ["pending", "paid", "failed", "expired", "cancelled", "refunded"];
+const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const validProvider = value => typeof value === "string" && Object.hasOwn(providers, value);
+
+function newPayment(total) {
+  const amount = Math.round(total * 100);
+  if (!Number.isSafeInteger(amount) || amount < 0) throw new Error("Invalid payment amount");
+  return { id: randomUUID(), amount, currency: "KGS", provider: "cash", status: "pending", history: [] };
+}
+
+function demoAdapter() {
+  return Object.freeze({ demo: true, verifyWebhook: verifyDemoEvent });
+}
+
+function verifyDemoEvent(provider, raw, timestamp, signature, secret, now = Date.now()) {
+  if (!Buffer.isBuffer(raw) ||
+      typeof secret !== "string" || !/^[a-f0-9]{64}$/i.test(secret) ||
+      !/^\d{10}$/.test(timestamp ?? "") || Math.abs(now - Number(timestamp) * 1000) > 300_000 ||
+      !/^[a-f0-9]{64}$/i.test(signature ?? "")) return null;
+  const expected = createHmac("sha256", Buffer.from(secret, "hex")).update(provider + "." + timestamp + ".").update(raw).digest();
+  if (!timingSafeEqual(expected, Buffer.from(signature, "hex"))) return null;
+  try {
+    const { paymentId, eventId, status, amount, currency } = JSON.parse(raw);
+    if (!uuid.test(paymentId) || !uuid.test(eventId) || typeof paymentId !== "string" || typeof eventId !== "string" ||
+        !statuses.slice(1).includes(status) || !Number.isSafeInteger(amount) || amount < 0 || currency !== "KGS") return null;
+    return { paymentId, eventId, status, amount, currency };
+  } catch { return null; }
+}
+
+module.exports = { enabled, providers, statuses, validProvider, newPayment, uuid };

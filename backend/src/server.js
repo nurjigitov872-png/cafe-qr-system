@@ -17,7 +17,7 @@ function startServer(config) {
   const http = require("http");
   const { Server } = require("socket.io");
   const { checkTelegramConfig } = require("./utils/telegram");
-  checkTelegramConfig();
+  if (config.appEnv !== "staging" || !require("./utils/smartTelegram").enabled()) checkTelegramConfig();
 
   // Optional process-local DNS for Atlas SRV lookups; does not change Windows DNS.
   const mongoDnsServers = String(process.env.MONGO_DNS_SERVERS || "")
@@ -65,6 +65,10 @@ function startServer(config) {
     })
   );
 
+  const paymentsEnabled = config.appEnv === "staging" && require("./utils/paymentPolicy").enabled();
+  if (paymentsEnabled) app.use("/api/payments", require("./routes/paymentRoutes"));
+  const smartTelegram = config.appEnv === "staging" ? require("./utils/smartTelegram") : null;
+  if (smartTelegram?.enabled()) app.use("/api/smart-telegram", require("./routes/smartTelegramRoutes"));
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
 
@@ -137,6 +141,20 @@ function startServer(config) {
         } catch {
           console.warn("Delivery unavailable. Check the contact key, indexes and MongoDB transactions.");
         }
+      }
+
+      if (paymentsEnabled) {
+        try {
+          await require("./routes/paymentRoutes").initializePayments();
+          app.set("paymentsReady", true);
+        } catch {
+          console.warn("Smart payments unavailable. Check MongoDB payment indexes.");
+        }
+      }
+
+      if (smartTelegram?.enabled()) {
+        try { await smartTelegram.start(); }
+        catch { console.warn("[Smart Telegram] Could not start queue worker."); }
       }
 
       server.listen(PORT, config.host, () => {

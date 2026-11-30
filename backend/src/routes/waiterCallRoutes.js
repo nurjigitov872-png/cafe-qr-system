@@ -1,4 +1,5 @@
 const express = require("express");
+const telegram = require("../utils/smartTelegram");
 const router = express.Router();
 const WaiterCall = require("../models/WaiterCall");
 const { requireAdmin } = require("../middleware/auth");
@@ -24,6 +25,7 @@ router.post("/", async (req, res) => {
     const io = req.app.get("io");
     if (io) io.to(["admin", "waiter"]).emit("waiter-call", call);
 
+    void telegram.publish("waiter.called", call);
     await req.app.get("notifications")?.publish("waiter.called", call);
     res.status(201).json(call);
   } catch (error) {

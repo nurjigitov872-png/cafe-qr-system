@@ -1,4 +1,6 @@
 const express = require("express");
+const { createHmac } = require("node:crypto");
+const paymentPolicy = require("../utils/paymentPolicy");
 const router = express.Router();
 const Order = require("../models/Order");
 const { pickupEnabled, pickupOrderView } = require("../utils/pickup");
@@ -6,6 +8,7 @@ const { BookingError } = require("../utils/bookingTime");
 const { smartKitchenEnabled, activePreparationStatuses, orderNow, requireOpenRestaurant, preparationEstimate } = require("../utils/orderTiming");
 const { InvalidOrder, priceOrder } = require("../utils/orderPricing");
 const { requireAdmin, requireOrderAccess, signToken, getSecret } = require("../middleware/auth");
+const telegram = require("../utils/smartTelegram");
 const { sendOrderNotification } = require("../utils/telegram");
 
 router.get("/dashboard/stats", requireAdmin, async (req, res) => {
@@ -105,22 +108,43 @@ router.post("/", async (req, res) => {
       return res.status(400).json({ message: "Корзина бош" });
     }
 
+    const tableNumber = Number(body.tableNumber) || 1;
+    const comment = body.comment || "";
+    const orderType = ["takeaway", "delivery"].includes(body.orderType) ? body.orderType : "dinein";
+    const requestKey = paymentPolicy.enabled() ? req.get("Idempotency-Key") : undefined;
+    if (requestKey !== undefined && !paymentPolicy.uuid.test(requestKey)) {
+      return res.status(400).json({ code: "invalid_idempotency_key" });
+    }
+    if (requestKey && !req.app.get("paymentsReady")) return res.status(503).json({ code: "unavailable" });
+    const fingerprint = requestKey && createHmac("sha256", getSecret()).update("qr-checkout:")
+      .update(JSON.stringify({ tableNumber, comment, orderType, items: items.map(item => ({
+        productId: item?.productId, qty: item?.qty, selectedOptions: item?.selectedOptions ?? {},
+      })) }, (_, value) => value && typeof value === "object" && !Array.isArray(value)
+        ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value)).digest("hex");
+    const replay = async () => {
+      const order = await Order.findOne({ qrPaymentRequest: requestKey }).select("+qrPaymentFingerprint");
+      if (!order) return false;
+      if (order.qrPaymentFingerprint !== fingerprint) res.status(409).json({ code: "idempotency_conflict" });
+      else res.json({ success: true, order, orderToken: signToken({ role: "customer" }, order._id) });
+      return true;
+    };
+    if (requestKey && await replay()) return;
+
     if (smartKitchenEnabled()) requireOpenRestaurant(orderNow(req), req.app.get("restaurantOrderHours"));
     const { items: cleanItems, totalAmount } = await priceOrder(items);
 
-    const order = await Order.create({
-      tableNumber: Number(body.tableNumber) || 1,
-      items: cleanItems,
-      comment: body.comment || "",
-      orderType:
-        body.orderType === "takeaway" || body.orderType === "delivery"
-          ? body.orderType
-          : "dinein",
-      paymentMethod: body.paymentMethod === "online" ? "online" : "cash",
-      paymentStatus: "pending",
-      status: "pending",
-      totalAmount,
-    });
+    let order;
+    try {
+      order = await Order.create({
+        tableNumber, items: cleanItems, comment, orderType,
+        paymentMethod: body.paymentMethod === "online" ? "online" : "cash",
+        paymentStatus: "pending", status: "pending", totalAmount,
+        ...(requestKey && { qrPaymentRequest: requestKey, qrPaymentFingerprint: fingerprint }),
+      });
+    } catch (error) {
+      if (requestKey && error.code === 11000 && await replay()) return;
+      throw error;
+    }
 
     const io = req.app.get("io");
     if (io) {
@@ -131,7 +155,8 @@ router.post("/", async (req, res) => {
     await req.app.get("notifications")?.publish("order.new", order);
 
     // Notification failure must not turn a saved order into an HTTP error.
-    await sendOrderNotification(order);
+    if (telegram.enabled()) void telegram.publish("order.new", order);
+    else await sendOrderNotification(order);
 
     const orderToken = signToken({ role: "customer" }, order._id);
     res.status(201).json({ success: true, order, orderToken });
@@ -231,6 +256,7 @@ router.patch("/:id/status", requireAdmin, async (req, res) => {
       io.to(staff).emit("order-updated", eventOrder);
     }
 
+    void telegram.publish("order.status", order);
     await req.app.get("notifications")?.publish("order.status", order);
     res.json(order);
   } catch (error) {
@@ -261,6 +287,7 @@ router.patch("/:id/cancel", requireOrderAccess, async (req, res) => {
       io.to(staff).emit("order-updated", eventOrder);
     }
 
+    void telegram.publish("order.status", order);
     await req.app.get("notifications")?.publish("order.status", order);
     res.json(order);
   } catch (error) {
