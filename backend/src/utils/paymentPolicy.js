@@ -7,14 +7,35 @@ const providers = Object.freeze({
   o_dengi: demoAdapter(),
   bank_qr: demoAdapter(),
 });
+const checkoutProviders = ["cash", "mbank", "bank_qr"];
+const demoLifetime = 30 * 60_000;
 const statuses = ["pending", "paid", "failed", "expired", "cancelled", "refunded"];
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const validProvider = value => typeof value === "string" && Object.hasOwn(providers, value);
 
-function newPayment(total) {
+function checkoutProvider(body) {
+  if (!enabled() || body?.paymentProvider === undefined) return undefined;
+  if (!checkoutProviders.includes(body.paymentProvider)) {
+    const { BookingError } = require("./bookingTime");
+    throw new BookingError(400, "invalid_payment_provider");
+  }
+  return body.paymentProvider;
+}
+
+function effectiveStatus(payment, orderStatus, now = Date.now()) {
+  if (payment.status !== "pending") return payment.status;
+  if (orderStatus === "cancelled") return "cancelled";
+  return payment.expiresAt && +payment.expiresAt <= now ? "expired" : "pending";
+}
+
+function newPayment(total, provider) {
   const amount = Math.round(total * 100);
   if (!Number.isSafeInteger(amount) || amount < 0) throw new Error("Invalid payment amount");
-  return { id: randomUUID(), amount, currency: "KGS", provider: "cash", status: "pending", history: [] };
+  return {
+    id: randomUUID(), amount, currency: "KGS", provider: provider ?? "cash", status: "pending", history: [],
+    ...(provider && { providerLocked: true }),
+    ...(providers[provider]?.demo && { expiresAt: new Date(Date.now() + demoLifetime) }),
+  };
 }
 
 function demoAdapter() {
@@ -36,4 +57,4 @@ function verifyDemoEvent(provider, raw, timestamp, signature, secret, now = Date
   } catch { return null; }
 }
 
-module.exports = { enabled, providers, statuses, validProvider, newPayment, uuid };
+module.exports = { enabled, providers, statuses, validProvider, newPayment, uuid, checkoutProvider, checkoutProviders, effectiveStatus, demoLifetime };

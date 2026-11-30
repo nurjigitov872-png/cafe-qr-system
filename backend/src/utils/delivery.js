@@ -1,6 +1,7 @@
 const crypto = require("node:crypto");
 const mongoose = require("mongoose");
 const Order = require("../models/Order");
+const { checkoutProvider, newPayment } = require("./paymentPolicy");
 const Courier = require("../models/Courier");
 const DeliverySettings = require("../models/DeliverySettings");
 const { priceOrder } = require("./orderPricing");
@@ -117,7 +118,8 @@ async function checkout(body, requestId, now, hours) {
   const contact = contactInput(body);
   const items = body.items.map(item => ({ productId: item?.productId, qty: item?.qty, selectedOptions: item?.selectedOptions ?? {} }));
   const deliveryRequestKey = hash("request", requestId.toLowerCase());
-  const deliveryFingerprint = hash("checkout", canonical({ items, contact }));
+  const provider = checkoutProvider(body);
+  const deliveryFingerprint = hash("checkout", canonical({ items, contact, provider }));
   async function replay() {
     const existing = await Order.findOne({ deliveryRequestKey }).select("+deliveryFingerprint");
     if (!existing) return null;
@@ -134,6 +136,7 @@ async function checkout(body, requestId, now, hours) {
     try {
       const order = await Order.create({
         ...priced, totalAmount, orderType: "delivery", channel: "delivery", deliveryState: "unassigned",
+        ...(provider && { payment: newPayment(totalAmount, provider), paymentMethod: provider === "cash" ? "cash" : "online" }),
         deliveryProvider: "internal", deliveryFee, deliveryDistanceKm: distanceKm, deliveryMinutes, deliveryDemo: demo,
         deliveryRevision: 0, deliveryRequestKey, deliveryFingerprint, deliveryContact: encodeContact(contact),
         deliveryCode: crypto.randomBytes(6).toString("hex").toUpperCase(),

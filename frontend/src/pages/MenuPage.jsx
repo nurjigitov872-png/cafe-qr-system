@@ -22,7 +22,7 @@ import CategoryTabs from "../components/CategoryTabs";
 import CartDrawer from "../components/CartDrawer";
 import ProductCard from "../components/ProductCard";
 import { CafeBrand, CafeEmpty, CafeIcon, CafePreferences } from "../components/CustomerUI";
-import { paymentsEnabled } from "../config/payments";
+import { demoPaymentPath, paymentsEnabled } from "../config/payments";
 import { createOrder, createPaymentSession, createWaiterCall, fetchProducts } from "../services/api";
 import { productPrice, orderPayload } from "../utils/customerData";
 export default function MenuPage({ pickup = false, delivery = false }) {
@@ -158,6 +158,8 @@ export default function MenuPage({ pickup = false, delivery = false }) {
     submitLock.current = true;
     setLoading(true);
     setOrderError("");
+    const payment = paymentsEnabled ? { paymentProvider: paymentMethod } : {};
+    const checkoutDestination = (id, tracking) => (paymentsEnabled && demoPaymentPath(id, paymentMethod)) || tracking + id;
     try {
       if (delivery) {
         if (!deliveryQuote || !deliveryDetails.name.trim() || !deliveryDetails.phone.trim() ||
@@ -169,12 +171,12 @@ export default function MenuPage({ pickup = false, delivery = false }) {
         sessionStorage.setItem("cafe_delivery_request", deliveryKey.current);
         const items = cartItems.map(({ productId, qty, selectedOptions }) => ({ productId, qty, selectedOptions }));
         const { order, orderToken } = await deliveryRequest("/orders", {
-          method: "POST", requestId: deliveryKey.current, body: { ...deliveryDetails, items },
+          method: "POST", requestId: deliveryKey.current, body: { ...deliveryDetails, items, ...payment },
         });
         localStorage.setItem("order_token_" + order._id, orderToken);
         localStorage.setItem("lastDeliveryOrderId", order._id);
         sessionStorage.removeItem("cafe_delivery_request");
-        navigate("/delivery/order/" + order._id);
+        navigate(checkoutDestination(order._id, "/delivery/order/"));
         return;
       }
       if (pickup) {
@@ -185,15 +187,15 @@ export default function MenuPage({ pickup = false, delivery = false }) {
         pickupKey.current ||= sessionStorage.getItem("cafe_pickup_request") || crypto.randomUUID();
         sessionStorage.setItem("cafe_pickup_request", pickupKey.current);
         const items = cartItems.map(({ productId, qty, selectedOptions }) => ({ productId, qty, selectedOptions }));
-        const { order, orderToken } = await createPickupOrder({ ...pickupDetails, items, comment: note }, pickupKey.current);
+        const { order, orderToken } = await createPickupOrder({ ...pickupDetails, items, comment: note, ...payment }, pickupKey.current);
         localStorage.setItem("order_token_" + order._id, orderToken);
         localStorage.setItem("lastPickupOrderId", order._id);
         sessionStorage.removeItem("cafe_pickup_request");
         pickupKey.current = null;
-        navigate("/my-order/" + order._id);
+        navigate(checkoutDestination(order._id, "/my-order/"));
         return;
       }
-      const payload = orderPayload(tableId, cartItems, note, orderType, paymentMethod);
+      const payload = { ...orderPayload(tableId, cartItems, note, orderType, paymentMethod), ...payment };
       if (paymentsEnabled) {
         const snapshot = JSON.stringify(payload);
         if (qrRequest.current?.snapshot !== snapshot) qrRequest.current = { snapshot, id: crypto.randomUUID() };
@@ -208,7 +210,7 @@ export default function MenuPage({ pickup = false, delivery = false }) {
       if (paymentsEnabled) {
         setCartItems([]);
         setNote("");
-        navigate("/my-order/" + order._id);
+        navigate(checkoutDestination(order._id, "/my-order/"));
         return;
       }
       if (paymentMethod === "online") {
@@ -257,7 +259,7 @@ export default function MenuPage({ pickup = false, delivery = false }) {
       } : item))} onDecrease={id => setCartItems(items => items.map(item => item._id === id ? {
         ...item,
         qty: item.qty - 1
-      } : item).filter(item => item.qty > 0))} onRemove={id => setCartItems(items => items.filter(item => item._id !== id))} totalAmount={totalAmount + (deliveryQuote?.deliveryFee ?? 0)} onSubmit={submit} loading={loading} orderType={orderType} setOrderType={setOrderType} paymentMethod={paymentMethod} setPaymentMethod={setPaymentMethod} onClose={closeCart} open={cartOpen} readOnly={false} error={t(orderError)} /></main><footer className="cafe-footer">{t("café. · Жакшы даам менен жагымдуу күн.")}</footer><div className="cafe-mobile-cart"><div><small>{count ? t("{count} товар", {
+      } : item).filter(item => item.qty > 0))} onRemove={id => setCartItems(items => items.filter(item => item._id !== id))} totalAmount={totalAmount + (deliveryQuote?.deliveryFee ?? 0)} onSubmit={submit} loading={loading} orderType={orderType} setOrderType={setOrderType} paymentMethod={paymentMethod} setPaymentMethod={setPaymentMethod} onClose={closeCart} open={cartOpen} isPreview={preview} readOnly={false} error={t(orderError)} /></main><footer className="cafe-footer">{t("café. · Жакшы даам менен жагымдуу күн.")}</footer><div className="cafe-mobile-cart"><div><small>{count ? t("{count} товар", {
             count
           }) : t("Сиздин себет")}</small><strong>{money(totalAmount)}</strong></div><button className="cafe-button cafe-button-primary" onClick={() => setCartOpen(true)} aria-expanded={cartOpen} aria-controls="customer-cart"><CafeIcon name="bag" />{t("Себетти ачуу")}{count > 0 && <span>{count}</span>}</button></div></div>;
 }

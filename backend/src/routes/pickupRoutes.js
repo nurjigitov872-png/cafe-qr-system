@@ -30,11 +30,11 @@ function handle(action) {
   };
 }
 
-async function publish(req, kind, order) {
+async function publish(req, kind, order, view) {
   const io = req.app.get("io");
-  io?.to(["admin", "kitchen"]).emit(kind === "order.new" ? "order:new" : "order:updated", order);
+  io?.to(["admin", "kitchen"]).emit(kind === "order.new" ? "order:new" : "order:updated", view);
   void telegram.publish(kind, order);
-  await req.app.get("notifications")?.publish(kind, order);
+  await req.app.get("notifications")?.publish(kind, view);
 }
 
 router.get("/times", handle(async (req, res) => res.json({ times: pickupTimes(req.query.day) })));
@@ -44,7 +44,7 @@ router.post("/", handle(async (req, res) => {
     req.body, req.get("Idempotency-Key"), orderNow(req), req.app.get("restaurantOrderHours"),
   );
   const view = pickupOrderView(order);
-  if (created) await publish(req, "order.new", view);
+  if (created) await publish(req, "order.new", order, view);
   res.status(created ? 201 : 200).json({ order: view, orderToken: signToken({ role: "customer" }, order._id) });
 }));
 
@@ -62,7 +62,7 @@ router.patch("/:id/collect", requireAdmin, handle(async (req, res) => {
   if (!/^[A-F0-9]{10}$/.test(code) || !/^[a-f0-9]{24}$/i.test(req.params.id)) throw new BookingError(400, "invalid");
   const order = await collectPickup(req.params.id, code);
   const view = pickupOrderView(order);
-  await publish(req, "order.status", view);
+  await publish(req, "order.status", order, view);
   res.json(view);
 }));
 

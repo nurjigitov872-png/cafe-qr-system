@@ -9,14 +9,11 @@ const projection = "_id channel status payment";
 const noHistory = "_id channel status payment.id payment.amount payment.currency payment.provider payment.status payment.expiresAt";
 const pending = ["pending", "preparing", "ready", "served"];
 const validId = /^[a-f0-9]{24}$/i;
-const demoLifetime = 30 * 60_000;
 const sourceStatuses = { paid: "pending", failed: "pending", expired: "pending", cancelled: "pending", refunded: "paid" };
 
 function view(order, history = false) {
   const { payment, channel, _id } = order;
-  const status = payment.status !== "pending" ? payment.status
-    : order.status === "cancelled" ? "cancelled"
-    : payment.expiresAt && +payment.expiresAt <= Date.now() ? "expired" : "pending";
+  const status = policy.effectiveStatus(payment, order.status);
   return {
     orderId: _id, channel: channel || "qr", id: payment.id, amount: payment.amount,
     currency: payment.currency, provider: payment.provider, status,
@@ -73,7 +70,7 @@ router.post("/demo/webhook/:provider", express.raw({ type: "application/json", l
     $push: { "payment.history": { eventId: event.eventId, status: event.status, at: now, source: "demo" } },
   }, { new: true }).select(noHistory);
   if (update) {
-    if (event.status === "paid") void telegram.publish("payment.paid", { _id: update._id, channel: update.channel, demo: true });
+    if (event.status === "paid") void telegram.publish("payment.paid", update);
     return res.sendStatus(204);
   }
   const replay = await Order.exists({ ...match, "payment.history": { $elemMatch: { eventId: event.eventId, status: event.status } } });
@@ -119,7 +116,7 @@ router.get("/orders/:id", requireOrderAccess, handle(async (req, res) => {
 
 router.put("/orders/:id/provider", requireOrderAccess, handle(async (req, res) => {
   const { provider } = req.body || {};
-  if (!policy.validProvider(provider)) return res.sendStatus(400);
+  if (!policy.checkoutProviders.includes(provider)) return res.sendStatus(400);
   const match = { _id: req.params.id, "payment.id": { $exists: true } };
   // Lock the choice on its first change to prevent stale provider events from being accepted.
   const order = await Order.findOneAndUpdate({
@@ -127,7 +124,7 @@ router.put("/orders/:id/provider", requireOrderAccess, handle(async (req, res) =
     "payment.providerLocked": { $ne: true },
   }, { $set: {
     "payment.provider": provider, "payment.providerLocked": true,
-    ...(policy.providers[provider].demo && { "payment.expiresAt": new Date(Date.now() + demoLifetime) }),
+    ...(policy.providers[provider].demo && { "payment.expiresAt": new Date(Date.now() + policy.demoLifetime) }),
     paymentMethod: provider === "cash" ? "cash" : "online",
   } }, { new: true }).select(noHistory);
   if (order) return res.json(view(order));

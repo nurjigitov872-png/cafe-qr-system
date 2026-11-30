@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 const { randomUUID } = require("node:crypto");
 const { smartTelegramConfig } = require("../config/integrations");
+const { providers, effectiveStatus, statuses } = require("./paymentPolicy");
 
 const enabled = (env = process.env) => env.APP_ENV === "staging" && env.SMART_TELEGRAM_ENABLED === "true";
 const events = Object.freeze({
@@ -12,6 +13,8 @@ const events = Object.freeze({
 });
 const orderStatuses = ["pending", "preparing", "ready", "served", "cancelled"];
 const channels = ["pickup", "delivery"];
+const paymentNames = Object.freeze({ cash: "Накталай", mbank: "MBANK", bank_qr: "Банктык QR", o_dengi: "О!Деньги", online: "Онлайн", card_online: "Онлайн" });
+const paymentStatuses = Object.freeze({ pending: "Күтүүдө", paid: "Төлөндү", failed: "Өткөн жок", expired: "Мөөнөтү бүттү", cancelled: "Жокко чыгарылды", refunded: "Кайтарылды" });
 
 function message(kind, entity) {
   const id = String(entity?._id ?? "");
@@ -21,11 +24,23 @@ function message(kind, entity) {
   const updated = kind === "order.status" && Number.isFinite(+new Date(entity.updatedAt)) ? +new Date(entity.updatedAt) : "";
   const revision = kind === "courier.assigned" && Number.isSafeInteger(entity.deliveryRevision) ? entity.deliveryRevision : "";
   const table = Number.isSafeInteger(entity.tableNumber) && entity.tableNumber > 0 ? entity.tableNumber : null;
-  const context = /^(order|courier|payment)\./.test(kind) ? channel : "";
+  const orderEvent = /^(order|courier|payment)\./.test(kind);
+  const context = orderEvent ? channel : "";
+  const payment = entity.payment;
+  const method = payment?.provider ?? entity.paymentMethod;
+  const paymentStatus = payment ? effectiveStatus(payment, entity.status) : entity.paymentStatus;
+  const amount = payment?.amount ?? (Number.isFinite(entity.totalAmount) ? Math.round(entity.totalAmount * 100) : undefined);
+  const demo = Object.hasOwn(providers, method) && providers[method].demo;
+  const details = orderEvent ? [
+    Object.hasOwn(paymentNames, method) ? paymentNames[method] : "",
+    demo ? "DEMO" : "",
+    Number.isSafeInteger(amount) && amount >= 0 ? (amount / 100).toFixed(2) + " KGS" : "",
+    statuses.includes(paymentStatus) ? paymentStatuses[paymentStatus] : "",
+  ] : [];
   return {
     key: [kind, id, status, updated, revision].join(":"),
-    kind, entityId: id,
-    text: ["[STAGING] " + events[kind], "#" + id.slice(-8), context, status, table ? "Стол " + table : "", entity.demo === true ? "DEMO" : ""].filter(Boolean).join(" · "),
+    kind, entityId: id, demo,
+    text: ["[STAGING] " + events[kind], (orderEvent ? "Заказ №" : "#") + id.slice(-6).toUpperCase(), context, status, table ? "Стол " + table : "", ...details].filter(Boolean).join(" · "),
   };
 }
 
@@ -62,7 +77,7 @@ async function publish(kind, entity) {
     if (!event) return;
     const now = new Date();
     await collection().insertOne({
-      _id: event.key, kind: event.kind, entityId: event.entityId, text: event.text, demo: entity.demo === true,
+      _id: event.key, kind: event.kind, entityId: event.entityId, text: event.text, demo: event.demo,
       state: "queued", attempts: 0, createdAt: now, updatedAt: now, nextAttemptAt: now,
     });
   } catch (error) {

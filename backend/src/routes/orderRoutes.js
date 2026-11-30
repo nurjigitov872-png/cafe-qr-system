@@ -110,6 +110,7 @@ router.post("/", async (req, res) => {
 
     const tableNumber = Number(body.tableNumber) || 1;
     const comment = body.comment || "";
+    const provider = paymentPolicy.checkoutProvider(body);
     const orderType = ["takeaway", "delivery"].includes(body.orderType) ? body.orderType : "dinein";
     const requestKey = paymentPolicy.enabled() ? req.get("Idempotency-Key") : undefined;
     if (requestKey !== undefined && !paymentPolicy.uuid.test(requestKey)) {
@@ -117,7 +118,7 @@ router.post("/", async (req, res) => {
     }
     if (requestKey && !req.app.get("paymentsReady")) return res.status(503).json({ code: "unavailable" });
     const fingerprint = requestKey && createHmac("sha256", getSecret()).update("qr-checkout:")
-      .update(JSON.stringify({ tableNumber, comment, orderType, items: items.map(item => ({
+      .update(JSON.stringify({ tableNumber, comment, orderType, provider, items: items.map(item => ({
         productId: item?.productId, qty: item?.qty, selectedOptions: item?.selectedOptions ?? {},
       })) }, (_, value) => value && typeof value === "object" && !Array.isArray(value)
         ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value)).digest("hex");
@@ -137,7 +138,8 @@ router.post("/", async (req, res) => {
     try {
       order = await Order.create({
         tableNumber, items: cleanItems, comment, orderType,
-        paymentMethod: body.paymentMethod === "online" ? "online" : "cash",
+        paymentMethod: provider ? (provider === "cash" ? "cash" : "online") : body.paymentMethod === "online" ? "online" : "cash",
+        ...(provider && { payment: paymentPolicy.newPayment(totalAmount, provider) }),
         paymentStatus: "pending", status: "pending", totalAmount,
         ...(requestKey && { qrPaymentRequest: requestKey, qrPaymentFingerprint: fingerprint }),
       });

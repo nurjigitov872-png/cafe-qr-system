@@ -431,11 +431,13 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
       await paymentRoutes.initializePayments();
       pickupApp.set("paymentsReady", true);
       const qrKey = crypto.randomUUID();
-      const qrInput = { ...checkout, tableNumber: 1, paymentMethod: "online" };
+      const qrInput = { ...checkout, tableNumber: 1, paymentProvider: "cash" };
+      const pickupInput = { ...checkout, paymentProvider: "mbank" };
+      const deliveryPaymentInput = { ...deliveryInput, paymentProvider: "bank_qr" };
       const newlyCreated = await Promise.all([
         call("/orders", "POST", qrInput, null, qrKey),
-        call("/pickup", "POST", checkout, null, crypto.randomUUID()),
-        call("/delivery/orders", "POST", deliveryInput, null, crypto.randomUUID()),
+        call("/pickup", "POST", pickupInput, null, crypto.randomUUID()),
+        call("/delivery/orders", "POST", deliveryPaymentInput, null, crypto.randomUUID()),
         call("/orders", "POST", qrInput, null, qrKey),
       ]);
       assert.deepEqual([newlyCreated[0].status, newlyCreated[3].status].sort(), [200, 201]);
@@ -448,6 +450,12 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
       assert.equal(retryQr.status, 200);
       assert.equal((await retryQr.json()).order._id, qr.order._id);
       assert.equal((await call("/orders", "POST", { ...qrInput, tableNumber: 2 }, null, qrKey)).status, 409);
+      assert.equal((await call("/orders", "POST", { ...qrInput, paymentProvider: "mbank" }, null, qrKey)).status, 409);
+      for (const [path, input] of [["/orders", qrInput], ["/pickup", pickupInput], ["/delivery/orders", deliveryPaymentInput]]) {
+        const denied = await call(path, "POST", { ...input, paymentProvider: "o_dengi" }, null, crypto.randomUUID());
+        assert.equal(denied.status, 400);
+        assert.equal((await denied.json()).code, "invalid_payment_provider");
+      }
       const paymentPath = receipt => "/payments/orders/" + receipt.order._id;
       const readPayment = async receipt => {
         const response = await call(paymentPath(receipt), "GET", null, receipt.orderToken);
@@ -457,6 +465,9 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
       const payments = await Promise.all(receipts.map(readPayment));
       assert.deepEqual(payments.map(item => item.amount), [9000, 9000, 19000]);
       assert.deepEqual(payments.map(item => item.channel), ["qr", "pickup", "delivery"]);
+      assert.deepEqual(payments.map(item => item.provider), ["cash", "mbank", "bank_qr"]);
+      assert.deepEqual(payments.map(item => item.demo), [false, true, true]);
+      assert.ok(payments.slice(1).every(item => Date.parse(item.expiresAt) > Date.now()));
       assert.equal(new Set(payments.map(item => item.id)).size, 3);
       assert.ok(payments.every(item => item.status === "pending" && item.history === undefined));
       assert.equal((await call(paymentPath(qr), "GET", null, pickupPayment.orderToken)).status, 403);
@@ -478,7 +489,8 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
       assert.equal(demo.demo, true);
       assert.equal(demo.status, "pending");
       assert.equal(demo.amount, 9000);
-      assert.equal((await call(paymentPath(deliveryPayment) + "/provider", "PUT", { provider: "o_dengi" }, deliveryPayment.orderToken)).status, 200);
+      assert.equal((await call(paymentPath(deliveryPayment) + "/provider", "PUT", { provider: "o_dengi" }, deliveryPayment.orderToken)).status, 400);
+      assert.equal((await call("/payments/admin/" + deliveryPayment.order._id + "/cash", "POST", null, stagingAdmin)).status, 409);
 
       function webhook(provider, payload, { signed = true, age = 0 } = {}) {
         const raw = JSON.stringify(payload);
@@ -513,8 +525,8 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
       assert.equal(cancelledDemo.status, "paid");
       assert.equal(cancelledDemo.demo, true);
       const otherEvent = { ...paid, paymentId: payments[2].id, amount: payments[2].amount, status: "failed" };
-      assert.equal((await webhook("o_dengi", otherEvent)).status, 409);
-      assert.equal((await webhook("o_dengi", { ...otherEvent, eventId: crypto.randomUUID() })).status, 204);
+      assert.equal((await webhook("bank_qr", otherEvent)).status, 409);
+      assert.equal((await webhook("bank_qr", { ...otherEvent, eventId: crypto.randomUUID() })).status, 204);
       assert.equal((await readPayment(deliveryPayment)).status, "failed");
       assert.equal((await webhook("mbank", { ...paid, status: "refunded", eventId: crypto.randomUUID() })).status, 204);
       assert.equal((await readPayment(pickupPayment)).status, "refunded");
@@ -537,6 +549,22 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
       assert.equal(dashboard.payments.find(payment => payment.id === payments[0].id).history.length, 1);
       assert.equal(dashboard.payments.find(payment => payment.id === demo.id).history.length, 2);
       assert.deepEqual(dashboard.totals.map(entry => entry._id.status).sort(), ["cancelled", "expired", "failed", "paid", "refunded"]);
+
+      const historical = await Order.create({
+        tableNumber: 1, items: [{ productId: product._id, name: product.name, qty: 1, price: 45 }],
+        totalAmount: 45, paymentMethod: "online",
+        payment: require("../src/utils/paymentPolicy").newPayment(45, "o_dengi"),
+      });
+      const historicalReceipt = { order: historical, orderToken: signToken({ role: "customer" }, historical._id) };
+      const oldPayment = await readPayment(historicalReceipt);
+      assert.equal(oldPayment.provider, "o_dengi");
+      assert.equal((await webhook("o_dengi", { ...paid, paymentId: oldPayment.id, amount: oldPayment.amount, eventId: crypto.randomUUID() })).status, 204);
+      assert.equal((await readPayment(historicalReceipt)).status, "paid");
+      const updatedDashboard = await (await call("/payments/admin", "GET", null, stagingAdmin)).json();
+      const oldEntry = updatedDashboard.payments.find(payment => payment.id === oldPayment.id);
+      assert.equal(oldEntry.provider, "o_dengi");
+      assert.equal(oldEntry.history.length, 1);
+      assert.ok(updatedDashboard.totals.some(entry => entry._id.provider === "o_dengi" && entry.amount === 4500));
 
       process.env.APP_ENV = "production";
       try { assert.equal((await call("/payments/admin", "GET", null, stagingAdmin)).status, 404); }
@@ -573,7 +601,7 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
         assert.equal(smartTelegramConfig({ ...process.env, SMART_TELEGRAM_PRODUCTION_CHAT_ID: "-010000001" }), null);
         assert.equal(smartTelegramConfig({ ...process.env, TELEGRAM_BOT_TOKEN: "12345:another-token" }), null);
 
-        const created = await call("/orders", "POST", { ...checkout, tableNumber: 1, comment: "PRIVATE_COMMENT" });
+        const created = await call("/orders", "POST", { ...checkout, tableNumber: 1, paymentProvider: "mbank", comment: "PRIVATE_COMMENT" });
         assert.equal(created.status, 201);
         const receipt = await created.json();
         const id = receipt.order._id;
@@ -581,6 +609,7 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
           _id: id, channel: "delivery", status: "served", tableNumber: 12,
           name: "PRIVATE_NAME", phone: "PRIVATE_PHONE", address: "PRIVATE_ADDRESS",
           deliveryCode: "PRIVATE_CODE", comment: "PRIVATE_COMMENT",
+          payment: { provider: "mbank", amount: 9000, status: "pending" },
         };
         // The route queues its own event, and duplicate attempts share the same durable key.
         await Promise.all([telegram.publish("order.new", entity), telegram.publish("order.new", entity)]);
@@ -589,6 +618,8 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
         assert.equal(sent.length, 1);
         assert.match(sent[0].text, /^\[STAGING\]/);
         assert.doesNotMatch(sent[0].text, /PRIVATE/);
+        assert.ok(sent[0].text.includes("Заказ №" + id.slice(-6).toUpperCase()));
+        assert.match(sent[0].text, /MBANK · DEMO · 90\.00 KGS · Күтүүдө/);
         assert.equal(sent[0].chat_id, env.SMART_TELEGRAM_CHAT_ID);
         assert.ok(await Order.exists({ _id: id }));
         assert.equal((await call("/orders/" + id, "GET", null, receipt.orderToken)).status, 200);
