@@ -18,6 +18,7 @@ const words = {
   "reservation.confirmed": ["Брондоо ырасталды", "Бронь подтверждена", "Reservation confirmed", "Rezervasyon onaylandı"],
   "reservation.cancelled": ["Брондоо жокко чыгарылды", "Бронь отменена", "Reservation cancelled", "Rezervasyon iptal edildi"],
   "waiter.called": ["Официант чакырылды", "Вызван официант", "Waiter called", "Garson çağrıldı"],
+  "payment.review": ["Кардар төлөгөнүн билдирди", "Клиент сообщил об оплате", "Customer reported payment", "Müşteri ödeme bildirdi"],
   "payment.paid": ["Төлөм ырасталды", "Платёж подтверждён", "Payment confirmed", "Ödeme onaylandı"],
   "courier.assigned": ["Курьер дайындалды", "Курьер назначен", "Courier assigned", "Kurye atandı"],
   "courier.en_route": ["Курьер жолдо", "Курьер в пути", "Courier en route", "Kurye yolda"],

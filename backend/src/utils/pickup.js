@@ -1,6 +1,6 @@
 const crypto = require("node:crypto");
 const Order = require("../models/Order");
-const { checkoutProvider, newPayment } = require("./paymentPolicy");
+const payments = require("./paymentService");
 const { BookingError, timeOptions } = require("./bookingTime");
 const { priceOrder } = require("./orderPricing");
 const { requireOpenRestaurant } = require("./orderTiming");
@@ -69,7 +69,7 @@ async function createPickup(body, requestKey, now = Date.now(), orderHours) {
     value && typeof value === "object" && !Array.isArray(value)
       ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
       : value));
-  const provider = checkoutProvider(body);
+  const provider = payments.checkoutProvider(body);
   const fingerprintInput = provider ? { ...input, provider } : input;
   const fingerprint = fingerprintFor(fingerprintInput);
   const legacyFingerprint = typeof body?.day === "string" && typeof body?.time === "string"
@@ -91,7 +91,7 @@ async function createPickup(body, requestKey, now = Date.now(), orderHours) {
       const order = await Order.create({
         ...priced, orderType: "takeaway", channel: "pickup", comment: input.comment,
         paymentMethod: provider && provider !== "cash" ? "online" : "cash", paymentStatus: "pending", status: "pending",
-        ...(provider && { payment: newPayment(priced.totalAmount, provider) }),
+        ...await payments.checkout(priced.totalAmount, provider),
         pickupContact, pickupRequestKey, pickupFingerprint: fingerprint, pickupCode,
       });
       return { order, created: true };

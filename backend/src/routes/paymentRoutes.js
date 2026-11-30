@@ -1,14 +1,16 @@
 const express = require("express");
 const qr = require("../utils/demoPaymentQr");
+const { BookingError } = require("../utils/bookingTime");
 const Order = require("../models/Order");
 const { getSecret, requireAdmin, requireOrderAccess } = require("../middleware/auth");
 const telegram = require("../utils/smartTelegram");
-const policy = require("../utils/paymentPolicy");
+const policy = require("../utils/paymentService");
 
 const router = express.Router();
 const projection = "_id channel status payment";
-const noHistory = "_id channel status payment.id payment.amount payment.currency payment.provider payment.status payment.expiresAt";
-const pending = ["pending", "preparing", "ready", "served"];
+const noHistory = "_id channel status payment.id payment.amount payment.currency payment.provider payment.status payment.expiresAt payment.recipient payment.qrAsset";
+const pending = policy.activeOrders;
+const manual = "mbank_manual";
 const validId = /^[a-f0-9]{24}$/i;
 const sourceStatuses = { paid: "pending", failed: "pending", expired: "pending", cancelled: "pending", refunded: "paid" };
 
@@ -20,25 +22,27 @@ function view(order, history = false) {
     currency: payment.currency, provider: payment.provider, status,
     demo: policy.providers[payment.provider].demo, expiresAt: payment.expiresAt,
     orderCancelled: order.status === "cancelled",
+    ...(payment.provider === manual && { recipient: payment.recipient, qrAvailable: policy.manualEnabled() && status === "pending" && !!payment.qrAsset }),
     ...(history && { history: payment.history }),
   };
 }
 
 const effectiveStatus = {
-  $cond: [{ $ne: ["$payment.status", "pending"] }, "$payment.status",
+  $cond: [{ $and: [{ $in: ["$payment.status", ["pending", "review"]] }, { $eq: ["$status", "cancelled"] }] }, "cancelled",
+    { $cond: [{ $ne: ["$payment.status", "pending"] }, "$payment.status",
     { $switch: { branches: [
-      { case: { $eq: ["$status", "cancelled"] }, then: "cancelled" },
       { case: { $and: [
         { $eq: [{ $type: "$payment.expiresAt" }, "date"] }, { $lte: ["$payment.expiresAt", "$$NOW"] },
       ] }, then: "expired" },
-    ], default: "pending" } }],
+    ], default: "pending" } }] }],
 };
 
 function handle(action) {
   return async (req, res) => {
     try { await action(req, res); }
     catch (error) {
-      if (error?.code === 11000) return res.sendStatus(409);
+      if (error instanceof BookingError) return res.status(error.status).json({ code: error.code });
+      if (error?.code === 11000) return res.status(409).json({ code: error.keyPattern?.["payment.history.bankTransaction"] ? "duplicate_payment_transaction" : "conflict" });
       console.warn("Smart payment request failed.");
       res.status(500).json({ code: "unavailable" });
     }
@@ -62,14 +66,11 @@ router.post("/demo/webhook/:provider", express.raw({ type: "application/json", l
     "payment.amount": event.amount, "payment.currency": event.currency };
   const source = sourceStatuses[event.status];
   const now = new Date();
-  const update = await Order.findOneAndUpdate({
+  const update = await policy.transition(Order, {
     ...match, "payment.status": source, "payment.history.eventId": { $ne: event.eventId },
     ...(source === "pending" && { status: { $in: pending } }),
     ...(source === "pending" && event.status !== "expired" && { "payment.expiresAt": { $gt: now } }),
-  }, {
-    $set: { "payment.status": event.status },
-    $push: { "payment.history": { eventId: event.eventId, status: event.status, at: now, source: "demo" } },
-  }, { new: true }).select(noHistory);
+  }, event.status, { eventId: event.eventId, source: "demo" }).select(noHistory);
   if (update) {
     if (event.status === "paid") void telegram.publish("payment.paid", update);
     return res.sendStatus(204);
@@ -112,19 +113,76 @@ router.post("/demo/qr", handle(async (req, res) => {
   if (!order) return;
   const now = new Date();
   const { id, provider, amount, currency, expiresAt } = order.payment;
-  const settled = await Order.findOneAndUpdate({
+  const settled = await policy.transition(Order, {
     _id: order._id, status: { $in: pending }, "payment.status": "pending", "payment.id": id,
     "payment.provider": provider, "payment.amount": amount, "payment.currency": currency,
     "payment.expiresAt": { $eq: expiresAt, $gt: now },
-  }, {
-    $set: { "payment.status": "paid" },
-    $push: { "payment.history": { status: "paid", at: now, source: "demo_qr" } },
-  }, { new: true }).select(noHistory);
+  }, "paid", { source: "demo_qr" }).select(noHistory);
   if (!settled) return res.sendStatus(410);
   void telegram.publish("payment.paid", settled);
   res.json(qr.publicView(settled.payment));
 }));
 router.param("id", (req, res, next, id) => validId.test(id) ? next() : res.sendStatus(404));
+
+const requireManual = (_req, res, next) => policy.manualEnabled() ? next() : res.sendStatus(404);
+
+async function sendImage(res, assetId) {
+  const bytes = await policy.settings.image(assetId);
+  if (!bytes) return res.sendStatus(404);
+  res.set("X-Content-Type-Options", "nosniff").type("png").send(bytes);
+}
+
+router.get("/options", handle(async (_req, res) => {
+  const { mode } = await policy.settings.current();
+  res.json({ mbankProvider: mode === "manual" ? manual : "mbank" });
+}));
+
+router.get("/admin/settings", requireManual, requireAdmin, handle(async (_req, res) => {
+  res.json(policy.settings.view(await policy.settings.current()));
+}));
+router.put("/admin/settings", requireManual, requireAdmin, handle(async (req, res) => {
+  res.json(await policy.settings.update(req.body, req.auth.sub));
+}));
+router.get("/admin/settings/image", requireManual, requireAdmin, handle(async (_req, res) => {
+  await sendImage(res, (await policy.settings.current()).assetId);
+}));
+const parseImage = express.raw({ type: "application/octet-stream", limit: "512kb", inflate: false });
+router.put("/admin/settings/image", requireManual, requireAdmin, (req, res, next) => {
+  parseImage(req, res, error => {
+    if (!error) return next();
+    res.status(error.status === 413 ? 413 : 400).json({ code: "invalid_payment_image" });
+  });
+},
+  handle(async (req, res) => res.json(await policy.settings.upload(req.body, req.auth.sub))));
+router.delete("/admin/settings/image", requireManual, requireAdmin, handle(async (req, res) => {
+  res.json(await policy.settings.remove(req.auth.sub));
+}));
+
+router.get("/orders/:id/manual-qr", requireManual, requireOrderAccess, handle(async (req, res) => {
+  const order = await Order.findById(req.params.id).select(noHistory);
+  if (!order || order.payment?.provider !== manual || policy.effectiveStatus(order.payment, order.status) !== "pending") {
+    return res.sendStatus(404);
+  }
+  await sendImage(res, order.payment.qrAsset);
+}));
+
+router.post("/orders/:id/report", requireManual, requireOrderAccess, handle(async (req, res) => {
+  const order = await policy.manualReport(Order, req.params.id).select(noHistory);
+  if (order) {
+    void telegram.publish("payment.review", order);
+    return res.json(view(order));
+  }
+  const current = await Order.findOne({ _id: req.params.id, "payment.provider": manual }).select(noHistory);
+  if (!current || policy.effectiveStatus(current.payment, current.status) !== "review") return res.sendStatus(409);
+  res.json(view(current));
+}));
+
+router.post("/admin/:id/decision", requireManual, requireAdmin, handle(async (req, res) => {
+  const order = await policy.manualDecision(Order, req.params.id, req.body, req.auth.sub).select(noHistory);
+  if (!order) return res.sendStatus(409);
+  if (order.payment.status === "paid") void telegram.publish("payment.paid", order);
+  res.json(view(order));
+}));
 
 router.get("/admin", requireAdmin, handle(async (req, res) => {
   const page = Number(req.query.page ?? 0);
@@ -137,15 +195,14 @@ router.get("/admin", requireAdmin, handle(async (req, res) => {
       count: { $sum: 1 }, amount: { $sum: "$payment.amount" },
     } }]),
   ]);
-  res.json({ payments: orders.slice(0, 50).map(order => view(order, true)), totals, next: orders.length > 50 });
+  res.json({ payments: orders.slice(0, 50).map(order => view(order, true)),
+    totals: totals.map(bucket => ({ ...bucket, demo: policy.providers[bucket._id.provider]?.demo === true })), next: orders.length > 50 });
 }));
 
 router.post("/admin/:id/cash", requireAdmin, handle(async (req, res) => {
   const match = { _id: req.params.id, "payment.provider": "cash" };
-  const order = await Order.findOneAndUpdate({ ...match, status: { $in: pending }, "payment.status": "pending" }, {
-    $set: { "payment.status": "paid", paymentStatus: "paid" },
-    $push: { "payment.history": { status: "paid", at: new Date(), source: "staff", actor: req.auth.sub } },
-  }, { new: true }).select(noHistory);
+  const order = await policy.transition(Order, { ...match, status: { $in: pending }, "payment.status": "pending" },
+    "paid", { source: "staff", actor: req.auth.sub }, "paid").select(noHistory);
   if (order) {
     void telegram.publish("payment.paid", order);
     return res.json(view(order));
@@ -167,6 +224,7 @@ router.get("/orders/:id", requireOrderAccess, handle(async (req, res) => {
 router.put("/orders/:id/provider", requireOrderAccess, handle(async (req, res) => {
   const { provider } = req.body || {};
   if (!policy.checkoutProviders.includes(provider)) return res.sendStatus(400);
+  if (provider === "mbank" && (await policy.settings.current()).mode === "manual") return res.sendStatus(409);
   const match = { _id: req.params.id, "payment.id": { $exists: true } };
   // Lock the choice on its first change to prevent stale provider events from being accepted.
   const order = await Order.findOneAndUpdate({
@@ -183,6 +241,9 @@ router.put("/orders/:id/provider", requireOrderAccess, handle(async (req, res) =
 }));
 
 async function initializePayments() {
+  if (policy.manualEnabled()) await Order.collection.createIndex({ "payment.history.bankTransaction": 1 }, {
+    unique: true, partialFilterExpression: { "payment.history.bankTransaction": { $exists: true } },
+  });
   await Order.collection.createIndex({ qrPaymentRequest: 1 }, { unique: true, sparse: true });
   await Order.collection.createIndex({ "payment.id": 1 }, { unique: true, sparse: true });
   await Order.collection.createIndex({ "payment.history.eventId": 1 }, {

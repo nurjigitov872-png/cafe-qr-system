@@ -22,8 +22,11 @@ import CategoryTabs from "../components/CategoryTabs";
 import CartDrawer from "../components/CartDrawer";
 import ProductCard from "../components/ProductCard";
 import { CafeBrand, CafeEmpty, CafeIcon, CafePreferences } from "../components/CustomerUI";
-import { demoPaymentPath, paymentsEnabled } from "../config/payments";
+import { demoPaymentPath, manualPaymentsEnabled, paymentsEnabled } from "../config/payments";
 import { createOrder, createPaymentSession, createWaiterCall, fetchProducts } from "../services/api";
+import { paymentRequest } from "../services/payments";
+import { paymentLabel } from "../i18n/payments";
+import useDeliveryData from "./useDeliveryData";
 import { productPrice, orderPayload } from "../utils/customerData";
 export default function MenuPage({ pickup = false, delivery = false }) {
   const {
@@ -62,6 +65,12 @@ export default function MenuPage({ pickup = false, delivery = false }) {
   const menuPath = delivery ? "/delivery" : pickup ? "/pickup" : "/table/" + tableId;
   const location = useLocation();
   const preview = !remoteOrder && isMenu15Preview(location.search, import.meta.env.DEV, window.location.hostname);
+  const paymentOptionsLoader = useCallback(manualPaymentsEnabled ? () => paymentRequest("/options") : async () => null, []);
+  const { data: paymentOptions, load: reloadPaymentOptions } = useDeliveryData(paymentOptionsLoader, manualPaymentsEnabled && !preview);
+  const mbankProvider = paymentOptions?.mbankProvider ?? "mbank";
+  useEffect(() => {
+    if (["mbank", "mbank_manual"].includes(paymentMethod) && paymentMethod !== mbankProvider) setPaymentMethod("cash");
+  }, [mbankProvider, paymentMethod]);
   const [mockCheckout, setMockCheckout] = useState(null);
   const submitLock = useRef(false);
   const [favorites, setFavorites] = useState(() => {
@@ -234,7 +243,10 @@ export default function MenuPage({ pickup = false, delivery = false }) {
         }
       });
     } catch (error) {
-      if (error.code === "restaurant_closed") setOrderError(kitchenLabel(language, "closed"));
+      if (manualPaymentsEnabled && error.code === "payment_mode_changed") {
+        await reloadPaymentOptions();
+        setOrderError(paymentLabel(language, "payment_mode_changed"));
+      } else if (error.code === "restaurant_closed") setOrderError(kitchenLabel(language, "closed"));
       else if (delivery) setOrderError(error.code === "outside_zone" ? deliveryLabel(language, "outside") : deliveryLabel(language, "error"));
       else if (pickup) {
         const message = error.status === 409 ? pickupLabel(language, "conflict") : error.status === 400
@@ -259,7 +271,7 @@ export default function MenuPage({ pickup = false, delivery = false }) {
       } : item))} onDecrease={id => setCartItems(items => items.map(item => item._id === id ? {
         ...item,
         qty: item.qty - 1
-      } : item).filter(item => item.qty > 0))} onRemove={id => setCartItems(items => items.filter(item => item._id !== id))} totalAmount={totalAmount + (deliveryQuote?.deliveryFee ?? 0)} onSubmit={submit} loading={loading} orderType={orderType} setOrderType={setOrderType} paymentMethod={paymentMethod} setPaymentMethod={setPaymentMethod} onClose={closeCart} open={cartOpen} isPreview={preview} readOnly={false} error={t(orderError)} /></main><footer className="cafe-footer">{t("café. · Жакшы даам менен жагымдуу күн.")}</footer><div className="cafe-mobile-cart"><div><small>{count ? t("{count} товар", {
+      } : item).filter(item => item.qty > 0))} onRemove={id => setCartItems(items => items.filter(item => item._id !== id))} totalAmount={totalAmount + (deliveryQuote?.deliveryFee ?? 0)} onSubmit={submit} loading={loading} orderType={orderType} setOrderType={setOrderType} paymentMethod={paymentMethod} setPaymentMethod={setPaymentMethod} onClose={closeCart} open={cartOpen} isPreview={preview} mbankProvider={mbankProvider} readOnly={false} error={t(orderError)} /></main><footer className="cafe-footer">{t("café. · Жакшы даам менен жагымдуу күн.")}</footer><div className="cafe-mobile-cart"><div><small>{count ? t("{count} товар", {
             count
           }) : t("Сиздин себет")}</small><strong>{money(totalAmount)}</strong></div><button className="cafe-button cafe-button-primary" onClick={() => setCartOpen(true)} aria-expanded={cartOpen} aria-controls="customer-cart"><CafeIcon name="bag" />{t("Себетти ачуу")}{count > 0 && <span>{count}</span>}</button></div></div>;
 }

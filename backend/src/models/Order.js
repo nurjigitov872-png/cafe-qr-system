@@ -9,7 +9,9 @@ const paymentSchema = new mongoose.Schema({
   status: { type: String, enum: statuses, required: true },
   providerLocked: Boolean,
   expiresAt: Date,
-  history: [new mongoose.Schema({ eventId: String, status: String, at: Date, source: String, actor: String }, { _id: false })],
+  qrAsset: String,
+  recipient: String,
+  history: [new mongoose.Schema({ eventId: String, status: String, at: Date, source: String, actor: String, bankTransaction: String }, { _id: false })],
 }, { _id: false });
 
 
@@ -90,6 +92,7 @@ const orderSchema = new mongoose.Schema(
     toJSON: {
       transform(_doc, result) {
         if (providers[result.payment?.provider]?.demo) result.paymentDemo = true;
+        if (result.payment?.provider === "mbank_manual") result.paymentManual = true;
         delete result.payment;
         delete result.qrPaymentRequest;
         delete result.qrPaymentFingerprint;

@@ -30,11 +30,13 @@ function validateEnvironment(env) {
   if (!present(env.ADMIN_USERNAME) || !present(env.ADMIN_PASSWORD) || env.ADMIN_PASSWORD.length < 12) fail("admin credentials");
   const port = Number(env.PORT || 10000);
   if (!Number.isInteger(port) || port < 1 || port > 65535) fail("PORT");
-  for (const flag of ["TELEGRAM_ENABLED", "WEB_PUSH_ENABLED", "PUSH_TEST_ENABLED", "SMART_PAYMENT_ENABLED", "SMART_TELEGRAM_ENABLED"]) {
+  for (const flag of ["TELEGRAM_ENABLED", "WEB_PUSH_ENABLED", "PUSH_TEST_ENABLED", "SMART_PAYMENT_ENABLED", "SMART_PAYMENT_MANUAL_ENABLED", "SMART_TELEGRAM_ENABLED"]) {
     if (env[flag] !== undefined && !["true", "false"].includes(env[flag])) fail(flag);
   }
   if (appEnv === "staging" && env.SMART_PAYMENT_ENABLED === "true" &&
       !/^[a-f0-9]{64}$/i.test(env.SMART_PAYMENT_DEMO_WEBHOOK_SECRET || "")) fail("SMART_PAYMENT_DEMO_WEBHOOK_SECRET");
+  if (appEnv === "staging" && env.SMART_PAYMENT_MANUAL_ENABLED === "true" &&
+      (env.SMART_PAYMENT_ENABLED !== "true" || !/^[a-f0-9]{64}$/i.test(env.SMART_PAYMENT_QR_STORAGE_KEY || ""))) fail("SMART_PAYMENT_QR_STORAGE_KEY");
   if (appEnv === "staging" && env.SMART_TELEGRAM_ENABLED === "true" &&
       !smartTelegramConfig(env)) fail("SMART_TELEGRAM staging bot and group");
   if (env.PUSH_LAB_ENABLE_REAL_PUSH === "true") fail("push-lab cannot run as the main backend");

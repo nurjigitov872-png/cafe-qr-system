@@ -766,6 +766,133 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
         for (const key of Object.keys(env)) delete process.env[key];
       }
     });
+
+    await t.test("Manual QR settings, immutable images, bank review and transaction uniqueness", async () => {
+      const settingsPath = "/payments/admin/settings";
+      const getOptions = async () => (await call("/payments/options")).json();
+      assert.equal((await getOptions()).mbankProvider, "mbank");
+      assert.equal((await call(settingsPath, "GET", null, stagingAdmin)).status, 404);
+      process.env.SMART_PAYMENT_MANUAL_ENABLED = "true";
+      process.env.SMART_PAYMENT_QR_STORAGE_KEY = crypto.randomBytes(32).toString("hex");
+      process.env.SMART_TELEGRAM_ENABLED = "true";
+      await paymentRoutes.initializePayments();
+      try {
+        assert.equal((await call(settingsPath)).status, 401);
+        const demo = await (await call(settingsPath, "GET", null, stagingAdmin)).json();
+        assert.deepEqual(demo, { mode: "demo", recipient: "", hasQr: false, bankApiEnabled: false });
+        assert.equal((await call(settingsPath, "PUT", { mode: "manual", recipient: "Synthetic cafe" }, stagingAdmin)).status, 409);
+        const disabled = await call(settingsPath, "PUT", { mode: "bank_api", recipient: "" }, stagingAdmin);
+        assert.equal(disabled.status, 409);
+        assert.equal((await disabled.json()).code, "payment_api_disabled");
+        assert.equal((await call("/payments/demo/webhook/mbank_api", "POST", {})).status, 404);
+
+        const sharp = require("sharp");
+        const fixture = background => sharp({ create: { width: 128, height: 128, channels: 3, background } }).png().toBuffer();
+        const jpeg = await sharp({ create: { width: 128, height: 128, channels: 3, background: "#171717" } }).jpeg().toBuffer();
+        const upload = (body, token = stagingAdmin) => fetch(pickupBase + settingsPath + "/image", {
+          method: "PUT", body, headers: { Authorization: "Bearer " + token, "Content-Type": "application/octet-stream" },
+        });
+        const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+        assert.equal((await upload(svg)).status, 400);
+        const oversized = await upload(Buffer.alloc(512 * 1024 + 1));
+        assert.equal(oversized.status, 413);
+        assert.equal((await oversized.json()).code, "invalid_payment_image");
+        assert.equal((await upload(await fixture("#ffffff"), "invalid")).status, 401);
+        assert.equal((await upload(await fixture("#ffffff"))).status, 200);
+        const firstImage = await call(settingsPath + "/image", "GET", null, stagingAdmin);
+        assert.equal(firstImage.headers.get("content-type"), "image/png");
+        assert.equal(firstImage.headers.get("x-content-type-options"), "nosniff");
+        const original = Buffer.from(await firstImage.arrayBuffer());
+        const assets = mongoose.connection.collection("smartPaymentQrAssets");
+        const asset = await assets.findOne({});
+        assert.ok(asset.ciphertext.value().length > 0);
+        assert.equal(asset.ciphertext.value().equals(original), false);
+
+        const enable = () => call(settingsPath, "PUT", { mode: "manual", recipient: "Synthetic cafe" }, stagingAdmin);
+        assert.equal((await enable()).status, 200);
+        assert.equal((await getOptions()).mbankProvider, "mbank_manual");
+        const realInput = { paymentProvider: "mbank_manual" };
+        const summary = async () => (await (await call("/orders/dashboard/stats", "GET", null, stagingAdmin)).json()).todayRevenue;
+        const baseline = await summary();
+        const inputs = [["/orders", { ...checkout, tableNumber: 1 }], ["/pickup", checkout], ["/delivery/orders", deliveryInput]];
+        const receipts = await Promise.all(inputs.map(async ([path, input]) => {
+          const response = await call(path, "POST", { ...input, ...realInput }, null, crypto.randomUUID());
+          assert.equal(response.status, 201);
+          return response.json();
+        }));
+        const pathOf = receipt => "/payments/orders/" + receipt.order._id;
+        const current = async receipt => (await (await call(pathOf(receipt), "GET", null, receipt.orderToken)).json());
+        const rows = await Promise.all(receipts.map(current));
+        assert.deepEqual(rows.map(row => row.amount), [9000, 9000, 19000]);
+        assert.ok(rows.every(row => row.provider === "mbank_manual" && row.recipient === "Synthetic cafe" && !row.demo && row.qrAvailable && !row.qrToken));
+        assert.equal(await summary(), baseline);
+        assert.equal((await call("/orders", "POST", { ...checkout, tableNumber: 1, paymentProvider: "mbank" })).status, 409);
+        assert.equal((await call(settingsPath, "PUT", { mode: "demo" }, receipts[0].orderToken)).status, 403);
+        assert.equal((await call(pathOf(receipts[0]) + "/manual-qr", "GET", null, receipts[1].orderToken)).status, 403);
+
+        assert.equal((await upload(jpeg)).status, 200);
+        assert.equal((await getOptions()).mbankProvider, "mbank");
+        const replaced = Buffer.from(await (await call(settingsPath + "/image", "GET", null, stagingAdmin)).arrayBuffer());
+        assert.notDeepEqual(replaced, original);
+        const oldImage = await call(pathOf(receipts[0]) + "/manual-qr", "GET", null, receipts[0].orderToken);
+        assert.equal(oldImage.status, 200);
+        assert.deepEqual(Buffer.from(await oldImage.arrayBuffer()), original);
+        assert.equal((await call(settingsPath + "/image", "DELETE", null, stagingAdmin)).status, 200);
+        assert.equal((await call(settingsPath + "/image", "GET", null, stagingAdmin)).status, 404);
+        assert.equal((await enable()).status, 409);
+
+        const decision = (receipt, body, token = stagingAdmin) => call("/payments/admin/" + receipt.order._id + "/decision", "POST", body, token);
+        assert.equal((await decision(receipts[0], { action: "approve", transaction: "BANK-001" })).status, 409);
+        for (const receipt of receipts) {
+          const path = pathOf(receipt) + "/report";
+          assert.equal((await call(path, "POST", null)).status, 401);
+          const reported = await Promise.all([call(path, "POST", { status: "paid" }, receipt.orderToken), call(path, "POST", null, receipt.orderToken)]);
+          assert.deepEqual(reported.map(response => response.status), [200, 200]);
+          assert.equal((await current(receipt)).status, "review");
+          assert.equal((await Order.findById(receipt.order._id)).paymentStatus, "pending");
+        }
+        assert.equal((await decision(receipts[0], { action: "approve", transaction: "BANK-001" }, receipts[0].orderToken)).status, 403);
+        assert.equal((await decision(receipts[0], { action: "approve", transaction: "" })).status, 400);
+        const approved = await Promise.all([
+          decision(receipts[0], { action: "approve", transaction: "BANK-001" }),
+          decision(receipts[1], { action: "approve", transaction: " bank 001 " }),
+        ]);
+        assert.deepEqual(approved.map(response => response.status).sort(), [200, 409]);
+        assert.equal((await approved.find(response => response.status === 409).json()).code, "duplicate_payment_transaction");
+        const paidIndex = approved.findIndex(response => response.ok);
+        const paidReceipt = receipts[paidIndex];
+        assert.equal((await current(paidReceipt)).status, "paid");
+        assert.equal((await decision(paidReceipt, { action: "approve", transaction: "BANK-002" })).status, 409);
+        assert.equal((await decision(receipts[2], { action: "reject" })).status, 200);
+        assert.equal((await current(receipts[2])).status, "failed");
+        assert.equal(await summary(), baseline + 90);
+        const admin = await (await call("/payments/admin", "GET", null, stagingAdmin)).json();
+        const audited = admin.payments.find(entry => entry.id === rows[paidIndex].id);
+        assert.deepEqual(audited.history.map(event => event.status), ["review", "paid"]);
+        assert.equal(audited.history[1].actor, process.env.ADMIN_USERNAME);
+        assert.equal(audited.history[1].bankTransaction, "BANK001");
+        assert.ok(Date.parse(audited.history[1].at) > 0);
+        assert.ok(admin.totals.some(bucket => bucket._id.provider === "mbank_manual" && bucket._id.status === "paid" && !bucket.demo));
+        assert.ok(admin.totals.some(bucket => bucket._id.provider === "mbank" && bucket.demo));
+
+        const events = mongoose.connection.collection("smartTelegramEvents");
+        const entityId = paidReceipt.order._id;
+        let notifications = [];
+        for (let attempts = 0; attempts < 20 && notifications.length < 2; attempts++) {
+          notifications = await events.find({ entityId, kind: { $in: ["payment.review", "payment.paid"] } }).toArray();
+          if (notifications.length < 2) await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        assert.deepEqual(notifications.map(event => event.kind).sort(), ["payment.paid", "payment.review"]);
+        assert.ok(notifications.every(event => event.text.includes("MBANK · 90.00 KGS") && !event.text.includes("BANK001")));
+        process.env.APP_ENV = "production";
+        try { assert.equal((await call(settingsPath, "GET", null, stagingAdmin)).status, 404); }
+        finally { process.env.APP_ENV = "staging"; }
+      } finally {
+        delete process.env.SMART_PAYMENT_MANUAL_ENABLED;
+        delete process.env.SMART_PAYMENT_QR_STORAGE_KEY;
+        delete process.env.SMART_TELEGRAM_ENABLED;
+      }
+    });
   } finally {
     if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
     await mongoose.disconnect();

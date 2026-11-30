@@ -10,7 +10,6 @@ export default function DemoPaymentPage({ provider }) {
   const { language } = useCustomerPreferences();
   return <CafeFrame>
     <section className="cafe-result-card cafe-tracking">
-      <h1>{paymentLabel(language, provider)} · DEMO</h1>
       <OrderPayment key={orderId} orderId={orderId} expectedProvider={provider} />
       <div className="cafe-result-actions">
         <Link className="cafe-button cafe-button-primary" to={"/my-order/" + orderId}>{paymentLabel(language, "order")}</Link>

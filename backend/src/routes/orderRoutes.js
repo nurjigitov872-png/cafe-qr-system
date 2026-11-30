@@ -1,6 +1,6 @@
 const express = require("express");
 const { createHmac } = require("node:crypto");
-const paymentPolicy = require("../utils/paymentPolicy");
+const paymentPolicy = require("../utils/paymentService");
 const router = express.Router();
 const Order = require("../models/Order");
 const { pickupEnabled, pickupOrderView } = require("../utils/pickup");
@@ -21,7 +21,7 @@ router.get("/dashboard/stats", requireAdmin, async (req, res) => {
     const todayOrders = orders.filter((o) => new Date(o.createdAt) >= today);
 
     const todayRevenue = todayOrders.reduce((sum, order) => {
-      if (order.status !== "cancelled" && !paymentPolicy.providers[order.payment?.provider]?.demo) {
+      if (order.status !== "cancelled" && paymentPolicy.countsTowardRevenue(order)) {
         return sum + Number(order.totalAmount || 0);
       }
       return sum;
@@ -139,7 +139,7 @@ router.post("/", async (req, res) => {
       order = await Order.create({
         tableNumber, items: cleanItems, comment, orderType,
         paymentMethod: provider ? (provider === "cash" ? "cash" : "online") : body.paymentMethod === "online" ? "online" : "cash",
-        ...(provider && { payment: paymentPolicy.newPayment(totalAmount, provider) }),
+        ...await paymentPolicy.checkout(totalAmount, provider),
         paymentStatus: "pending", status: "pending", totalAmount,
         ...(requestKey && { qrPaymentRequest: requestKey, qrPaymentFingerprint: fingerprint }),
       });

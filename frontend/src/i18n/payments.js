@@ -3,6 +3,29 @@ const words = {
   payment: ["Төлөм", "Платёж", "Payment", "Ödeme"],
   cash: ["Накталай төлөм", "Наличные", "Cash", "Nakit"],
   bank_qr: ["Банктык QR", "Банковский QR", "Bank QR", "Banka QR"],
+  settings: ["Төлөм жөндөөлөрү", "Настройки платежей", "Payment settings", "Ödeme ayarları"],
+  manualQr: ["MBANK төлөм QR-коду", "Платёжный QR-код MBANK", "MBANK payment QR code", "MBANK ödeme QR kodu"],
+  mode: ["Төлөм режими", "Режим оплаты", "Payment mode", "Ödeme modu"],
+  manual: ["Кол менен текшерилүүчү QR", "QR с ручной проверкой", "Manual QR", "Manuel QR"],
+  bankApiDisabled: ["Банк API · өчүк", "Банковский API · отключён", "Bank API · disabled", "Banka API · devre dışı"],
+  recipient: ["Алуучу", "Получатель", "Recipient", "Alıcı"],
+  orderNumber: ["Заказ номери", "Номер заказа", "Order number", "Sipariş numarası"],
+  upload: ["QR жүктөө", "Загрузить QR", "Upload QR", "QR yükle"],
+  removeQr: ["QR сүрөтүн өчүрүү", "Удалить QR", "Remove QR image", "QR görselini kaldır"],
+  saveSettings: ["Сактоо", "Сохранить", "Save", "Kaydet"],
+  manualInstructions: ["Көрсөтүлгөн сумманы QR аркылуу жөнөтүп, андан кийин төлөгөнүңүздү билдириңиз.", "Переведите указанную сумму по QR, затем сообщите об оплате.", "Send the exact amount using the QR code, then report your payment.", "QR ile gösterilen tutarı gönderin, ardından ödemeyi bildirin."],
+  reportPaid: ["Мен төлөдүм", "Я оплатил", "I have paid", "Ödeme yaptım"],
+  review: ["Төлөм текшерилүүдө", "Платёж проверяется", "Payment under review", "Ödeme inceleniyor"],
+  transaction: ["Банк транзакциясынын номери", "Номер банковской транзакции", "Bank transaction reference", "Banka işlem numarası"],
+  approve: ["Төлөмдү ырастоо", "Подтвердить платёж", "Approve payment", "Ödemeyi onayla"],
+  reject: ["Төлөмдү четке кагуу", "Отклонить платёж", "Reject payment", "Ödemeyi reddet"],
+  demoStatistics: ["DEMO төлөмдөрү", "DEMO-платежи", "DEMO payments", "DEMO ödemeleri"],
+  actualStatistics: ["Чыныгы төлөмдөр", "Реальные платежи", "Real payments", "Gerçek ödemeler"],
+  payment_qr_required: ["QR сүрөтүн жана алуучунун атын кошуңуз.", "Добавьте QR-изображение и имя получателя.", "Add a QR image and recipient name.", "Bir QR görseli ve alıcı adı ekleyin."],
+  invalid_payment_image: ["512 КБга чейинки PNG же JPEG сүрөтүн тандаңыз.", "Выберите PNG или JPEG размером до 512 КБ.", "Choose a PNG or JPEG image up to 512 KB.", "512 KB'a kadar bir PNG veya JPEG seçin."],
+  payment_mode_changed: ["Төлөм режими өзгөрдү. Ыкманы кайра тандаңыз.", "Режим оплаты изменился. Выберите способ снова.", "Payment mode changed. Select a method again.", "Ödeme modu değişti. Yöntemi yeniden seçin."],
+  duplicate_payment_transaction: ["Бул транзакция башка заказда колдонулган.", "Транзакция уже использована в другом заказе.", "This transaction is already used on another order.", "Bu işlem başka bir siparişte kullanılmış."],
+  invalid_payment_transaction: ["Банк транзакциясынын номерин текшериңиз.", "Проверьте номер банковской транзакции.", "Check the bank transaction reference.", "Banka işlem numarasını kontrol edin."],
   scanQr: ["DEMO төлөм үчүн QR-код", "QR-код для DEMO-оплаты", "QR code for DEMO payment", "DEMO ödeme QR kodu"],
   openDemo: ["DEMO төлөмгө өтүү", "Перейти к DEMO-оплате", "Continue to DEMO payment", "DEMO ödemeye geç"],
   confirmDemo: ["DEMO төлөмдү ырастоо", "Подтвердить DEMO-оплату", "Confirm DEMO payment", "DEMO ödemeyi onayla"],
@@ -33,7 +56,7 @@ const words = {
 };
 
 export function paymentLabel(language, key) {
-  if (key === "mbank") return "MBANK";
+  if (key === "mbank" || key === "mbank_manual") return "MBANK";
   if (key === "o_dengi") return "О!Деньги";
   return words[key]?.[Math.max(0, ["ky", "ru", "en", "tr"].indexOf(language))] ?? key;
 }

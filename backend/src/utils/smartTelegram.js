@@ -8,13 +8,13 @@ const events = Object.freeze({
   "order.new": "Жаңы заказ", "order.status": "Заказдын статусу",
   "reservation.new": "Жаңы брондоо", "reservation.confirmed": "Брондоо ырасталды",
   "reservation.cancelled": "Брондоо жокко чыгарылды", "waiter.called": "Официант чакырылды",
-  "payment.paid": "Төлөм ырасталды", "courier.assigned": "Курьер дайындалды",
+  "payment.review": "Кардар төлөгөнүн билдирди", "payment.paid": "Төлөм ырасталды", "courier.assigned": "Курьер дайындалды",
   "courier.en_route": "Курьер жолдо", "courier.delivered": "Заказ жеткирилди",
 });
 const orderStatuses = ["pending", "preparing", "ready", "served", "cancelled"];
 const channels = ["pickup", "delivery"];
-const paymentNames = Object.freeze({ cash: "Накталай", mbank: "MBANK", bank_qr: "Банктык QR", o_dengi: "О!Деньги", online: "Онлайн", card_online: "Онлайн" });
-const paymentStatuses = Object.freeze({ pending: "Күтүүдө", paid: "Төлөндү", failed: "Өткөн жок", expired: "Мөөнөтү бүттү", cancelled: "Жокко чыгарылды", refunded: "Кайтарылды" });
+const paymentNames = Object.freeze({ cash: "Накталай", mbank: "MBANK", mbank_manual: "MBANK", bank_qr: "Банктык QR", o_dengi: "О!Деньги", online: "Онлайн", card_online: "Онлайн" });
+const paymentStatuses = Object.freeze({ pending: "Күтүүдө", review: "Төлөм текшерилүүдө", paid: "Төлөндү", failed: "Өткөн жок", expired: "Мөөнөтү бүттү", cancelled: "Жокко чыгарылды", refunded: "Кайтарылды" });
 
 function message(kind, entity) {
   const id = String(entity?._id ?? "");
