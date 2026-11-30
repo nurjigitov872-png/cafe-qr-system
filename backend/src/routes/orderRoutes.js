@@ -21,7 +21,7 @@ router.get("/dashboard/stats", requireAdmin, async (req, res) => {
     const todayOrders = orders.filter((o) => new Date(o.createdAt) >= today);
 
     const todayRevenue = todayOrders.reduce((sum, order) => {
-      if (order.status !== "cancelled") {
+      if (order.status !== "cancelled" && !paymentPolicy.providers[order.payment?.provider]?.demo) {
         return sum + Number(order.totalAmount || 0);
       }
       return sum;

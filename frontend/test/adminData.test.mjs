@@ -23,6 +23,17 @@ test("cancelled orders count as orders but not revenue or popular product sales"
   assert.equal(data.statuses.pending, 1); assert.equal(data.statuses.cancelled, 1);
   assert.deepEqual(data.popular, [{ name: "Тест", qty: 2 }]);
 });
+test("DEMO payments are excluded from revenue regardless of order status", () => {
+  const data = buildAnalytics([
+    order(), order({ paymentDemo: true, status: "served", totalAmount: 500 }),
+    order({ paymentDemo: true, totalAmount: 250 }),
+  ], now);
+  assert.equal(data.todayOrders, 3);
+  assert.equal(data.weeklyOrders, 3);
+  assert.equal(data.todayRevenue, 100);
+  assert.equal(data.weeklyRevenue, 100);
+  assert.equal(data.days.at(-1).revenue, 100);
+});
 test("seven-day boundaries exclude older and future orders from charts", () => {
   const data = buildAnalytics([order({ createdAt: "2026-10-28T17:59:59Z" }), order({ createdAt: "2026-10-28T18:00:00Z" }), order({ createdAt: "2026-11-04T18:00:00Z" })], now);
   assert.equal(data.weeklyOrders, 1); assert.equal(data.weeklyRevenue, 100);

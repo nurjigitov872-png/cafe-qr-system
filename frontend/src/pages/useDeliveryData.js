@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export default function useDeliveryData(loader, enabled = true) {
+export default function useDeliveryData(loader, enabled = true, intervalMs = 15000) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const current = useRef(0);
@@ -22,13 +22,13 @@ export default function useDeliveryData(loader, enabled = true) {
     setError(null);
     if (!enabled) return;
     load();
-    const timer = setInterval(load, 15000);
+    const timer = setInterval(load, intervalMs);
     for (const event of ["cafe:delivery-update", "cafe:order-refresh"]) window.addEventListener(event, load);
     return () => {
       current.current++;
       clearInterval(timer);
       for (const event of ["cafe:delivery-update", "cafe:order-refresh"]) window.removeEventListener(event, load);
     };
-  }, [load, enabled]);
+  }, [load, enabled, intervalMs]);
   return { data, error, load };
 }

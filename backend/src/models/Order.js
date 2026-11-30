@@ -85,7 +85,18 @@ const orderSchema = new mongoose.Schema(
     },
     totalAmount: { type: Number, required: true, default: 0 },
   },
-  { timestamps: true, toJSON: { transform(_doc, result) { delete result.payment; delete result.qrPaymentRequest; delete result.qrPaymentFingerprint; return result; } } }
+  {
+    timestamps: true,
+    toJSON: {
+      transform(_doc, result) {
+        if (providers[result.payment?.provider]?.demo) result.paymentDemo = true;
+        delete result.payment;
+        delete result.qrPaymentRequest;
+        delete result.qrPaymentFingerprint;
+        return result;
+      },
+    },
+  }
 );
 
 orderSchema.pre("validate", function () {

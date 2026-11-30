@@ -12,7 +12,7 @@ test("Delivery labels cover the customer, courier and logistics flows in four la
 });
 
 test("Payment statuses, controls and DEMO notice are available in four languages", () => {
-  for (const key of ["title", "cash", "bank_qr", "pending", "paid", "failed", "expired", "cancelled", "refunded", "confirm", "notice", "refundPending", "amount", "paymentId", "status", "details", "refresh", "order", "loading"]) {
+  for (const key of ["title", "cash", "bank_qr", "pending", "paid", "failed", "expired", "cancelled", "refunded", "confirm", "notice", "refundPending", "amount", "paymentId", "status", "details", "refresh", "order", "loading", "scanQr", "openDemo", "confirmDemo", "demoConfirmed", "qrUnavailable"]) {
     for (const language of ["ky", "ru", "en", "tr"]) assert.notEqual(paymentLabel(language, key), key);
   }
 });

@@ -571,6 +571,64 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
       finally { process.env.APP_ENV = "staging"; }
     });
 
+    await t.test("DEMO QR supports cross-device use, expires and settles exactly once", async () => {
+      const qrApi = (token, method = "GET", payload) => fetch(pickupBase + "/payments/demo/qr", {
+        method, headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json" },
+        body: payload && JSON.stringify(payload),
+      });
+      const baseline = await (await call("/orders/dashboard/stats", "GET", null, stagingAdmin)).json();
+      const create = async provider => {
+        const response = await call("/orders", "POST", { ...checkout, tableNumber: 1, paymentProvider: provider });
+        assert.equal(response.status, 201);
+        const receipt = await response.json();
+        const path = "/payments/orders/" + receipt.order._id;
+        assert.equal((await call(path)).status, 401);
+        const read = async () => (await call(path, "GET", null, receipt.orderToken)).json();
+        return { receipt, read };
+      };
+      const mbank = await create("mbank");
+      const bankQr = await create("bank_qr");
+      const [a, b] = await Promise.all([mbank.read(), bankQr.read()]);
+      assert.notEqual(a.qrToken, b.qrToken);
+      assert.equal((await mbank.read()).qrToken, a.qrToken);
+      assert.ok(!a.qrToken.includes(process.env.SMART_PAYMENT_DEMO_WEBHOOK_SECRET));
+      assert.equal((await qrApi(a.qrToken + "A")).status, 401);
+      assert.equal((await qrApi(b.id + "." + a.qrToken.split(".")[1])).status, 401);
+      const scan = await qrApi(a.qrToken);
+      assert.equal(scan.status, 200);
+      assert.equal(scan.headers.get("cache-control"), "no-store");
+      assert.deepEqual(await scan.json(), { id: a.id, amount: 9000, currency: "KGS", provider: "mbank", demo: true, status: "pending" });
+      assert.equal((await mbank.read()).status, "pending");
+
+      const attempts = await Promise.all([
+        qrApi(a.qrToken, "POST", { amount: 1, status: "refunded" }), qrApi(a.qrToken, "POST"),
+      ]);
+      assert.deepEqual(attempts.map(item => item.status).sort(), [200, 410]);
+      assert.equal((await attempts.find(item => item.ok).json()).status, "paid");
+      assert.equal((await qrApi(a.qrToken)).status, 410);
+      assert.equal((await qrApi(a.qrToken, "POST")).status, 410);
+      const settled = await mbank.read();
+      assert.equal(settled.amount, 9000);
+      assert.equal(settled.status, "paid");
+      assert.equal(settled.qrToken, undefined);
+      assert.equal((await bankQr.read()).status, "pending");
+      const saved = await Order.findById(mbank.receipt.order._id);
+      assert.equal(saved.payment.history.length, 1);
+      assert.equal(saved.payment.history[0].source, "demo_qr");
+      assert.equal(saved.paymentStatus, "pending");
+      assert.equal(saved.toJSON().paymentDemo, true);
+      const after = await (await call("/orders/dashboard/stats", "GET", null, stagingAdmin)).json();
+      assert.equal(after.todayRevenue, baseline.todayRevenue);
+
+      await Order.updateOne({ _id: bankQr.receipt.order._id }, { $set: { "payment.expiresAt": new Date(Date.now() - 1) } });
+      const expiredOrder = await Order.findById(bankQr.receipt.order._id);
+      const expiredToken = require("../src/utils/demoPaymentQr").issue(expiredOrder.payment, process.env.JWT_SECRET);
+      assert.equal((await qrApi(expiredToken, "POST")).status, 410);
+      assert.equal((await bankQr.read()).qrToken, undefined);
+      const cash = await create("cash");
+      assert.equal((await cash.read()).qrToken, undefined);
+    });
+
     await t.test("TELEGRAM SMART BOT persists orders and safely retries definite rejection", async () => {
       const telegram = require("../src/utils/smartTelegram");
       const { smartTelegramConfig } = require("../src/config/integrations");
@@ -683,11 +741,24 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
         assert.equal((await list(adminPath + "?issues=true")).find(event => event.kind === "reservation.confirmed").state, "unknown");
         assert.equal(sent.length, 5);
 
+        const qr = await (await call("/payments/orders/" + id, "GET", null, receipt.orderToken)).json();
+        const settled = await originalFetch(pickupBase + "/payments/demo/qr", {
+          method: "POST", headers: { Authorization: "Bearer " + qr.qrToken },
+        });
+        assert.equal(settled.status, 200);
+        await throttle.updateOne({ _id: env.SMART_TELEGRAM_CHAT_ID }, { $set: { blockedUntil: new Date(0) } });
+        await telegram.publish("payment.paid", await Order.findById(id));
+        outcome = "sent";
+        await Promise.all([telegram.processQueue(), telegram.processQueue()]);
+        assert.equal(sent.length, 6);
+        assert.match(sent.at(-1).text, /MBANK · DEMO · 90\.00 KGS · Төлөндү/);
+        assert.equal((await list(adminPath)).filter(event => event.kind === "payment.paid").length, 1);
+
         process.env.APP_ENV = "production";
         await telegram.publish("reservation.cancelled", entity);
         await telegram.processQueue();
         assert.equal((await call(adminPath)).status, 404);
-        assert.equal(sent.length, 5);
+        assert.equal(sent.length, 6);
         assert.equal(await queue.countDocuments({ kind: "reservation.cancelled" }), 0);
       } finally {
         global.fetch = originalFetch;

@@ -146,6 +146,8 @@
 .cafe-tracking-comment { overflow-wrap:anywhere; background:var(--cafe-surface); padding:15px; border-radius:10px; margin-top:15px; }
 .cafe-payment-state { display:flex; justify-content:space-between; gap:12px; color:var(--cafe-muted); font-size:12px; }
 .cafe-payment-note { margin-top:15px; }
+.cafe-demo-qr { width:fit-content; max-width:100%; margin:0 auto 15px; padding:24px; background:#fff; }
+.cafe-demo-qr svg { display:block; max-width:100%; height:auto; }
 @media(min-width:550px) { .cafe-products { grid-template-columns:repeat(2,minmax(0,1fr)); } .cafe-header { padding:26px 32px; } .cafe-menu-layout { padding:0 32px; } .cafe-welcome { padding-top:45px; } .cafe-result-card { padding:40px; } }
 @media(min-width:1001px) { .cafe-header { padding:30px 48px; } .cafe-menu-layout { display:grid; grid-template-columns:minmax(0,1fr) 325px; align-items:start; gap:42px; padding:0 48px; } .cafe-welcome { padding:48px 0 24px; } .cafe-cart,.cafe-cart.is-open { display:block; position:sticky; inset:auto; top:25px; z-index:1; max-height:calc(100dvh - 50px); overflow-y:auto; margin-top:48px; padding:24px; background:var(--cafe-panel); border:1px solid var(--cafe-border); border-radius:18px; } .cafe-cart-close,.cafe-mobile-cart { display:none; } .cafe-cart-heading h2 { font-size:26px; } .cafe-cart-heading .cafe-eyebrow { font-size:8px; } .cafe-footer { padding-bottom:35px; } }
 @media(min-width:1350px) { .cafe-products { grid-template-columns:repeat(3,minmax(0,1fr)); } .cafe-menu-layout { gap:35px; grid-template-columns:minmax(0,1fr) 340px; } .cafe-product-body { padding:18px; } .cafe-product-body h3 { font-size:21px; } .cafe-add { padding:9px 10px; } }

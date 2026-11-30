@@ -24,6 +24,7 @@ import AdminSmartTelegram from "./pages/AdminSmartTelegram";
 import { smartTelegramEnabled } from "./config/smartTelegram";
 import { demoPaymentSlugs, paymentsEnabled } from "./config/payments";
 import DemoPaymentPage from "./pages/DemoPaymentPage";
+import DemoQrPaymentPage from "./pages/DemoQrPaymentPage";
 import CourierPage from "./pages/CourierPage";
 import DeliveryOrder from "./pages/DeliveryOrder";
 import { deliveryEnabled } from "./config/delivery";
@@ -50,6 +51,7 @@ export default function App() {
       {reservationsEnabled && <Route path="/reservation" element={<ReservationPage />} />}
       {reservationsEnabled && <Route path="/admin/reservations" element={<RequireAdmin><AdminReservations /></RequireAdmin>} />}
       <Route path="/success" element={<SuccessPage />} />
+      {paymentsEnabled && <Route path="/payment/demo" element={<DemoQrPaymentPage />} />}
       {paymentsEnabled && Object.entries(demoPaymentSlugs).map(([provider, slug]) => <Route key={slug} path={"/payment/" + slug + "/:orderId"} element={<DemoPaymentPage key={slug} provider={provider} />} />)}
       <Route path="/payment-success" element={<PaymentSuccessPage />} />
       <Route path="/my-order/:orderId" element={<MyOrderPage />} />

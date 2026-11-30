@@ -40,7 +40,7 @@ export function buildAnalytics(orders, now = new Date()) {
     if (key === today) todayOrders++;
     if (day) { day.orders++; weeklyOrders++; }
     if (order.status === "cancelled") continue;
-    const total = amount(order.totalAmount);
+    const total = order.paymentDemo === true ? 0 : amount(order.totalAmount);
     if (key === today) todayRevenue += total;
     if (day) { day.revenue += total; weeklyRevenue += total; }
     for (const item of order.items || []) {

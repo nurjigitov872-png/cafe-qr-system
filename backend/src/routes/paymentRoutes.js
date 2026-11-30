@@ -1,6 +1,7 @@
 const express = require("express");
+const qr = require("../utils/demoPaymentQr");
 const Order = require("../models/Order");
-const { requireAdmin, requireOrderAccess } = require("../middleware/auth");
+const { getSecret, requireAdmin, requireOrderAccess } = require("../middleware/auth");
 const telegram = require("../utils/smartTelegram");
 const policy = require("../utils/paymentPolicy");
 
@@ -78,6 +79,51 @@ router.post("/demo/webhook/:provider", express.raw({ type: "application/json", l
 }));
 
 router.use(express.json({ limit: "8kb" }));
+router.use("/demo/qr", (_req, res, next) => {
+  res.set("Referrer-Policy", "no-referrer");
+  next();
+});
+
+async function qrOrder(req, res) {
+  const token = qr.parse(req.get("Authorization"));
+  if (!token) {
+    res.sendStatus(401);
+    return null;
+  }
+  const order = await Order.findOne({ "payment.id": token.id, "payment.provider": { $in: qr.providers } }).select(noHistory);
+  if (!order || !qr.verify(token, order.payment, getSecret())) {
+    res.sendStatus(401);
+    return null;
+  }
+  if (policy.effectiveStatus(order.payment, order.status) !== "pending") {
+    res.sendStatus(410);
+    return null;
+  }
+  return order;
+}
+
+router.get("/demo/qr", handle(async (req, res) => {
+  const order = await qrOrder(req, res);
+  if (order) res.json(qr.publicView(order.payment));
+}));
+
+router.post("/demo/qr", handle(async (req, res) => {
+  const order = await qrOrder(req, res);
+  if (!order) return;
+  const now = new Date();
+  const { id, provider, amount, currency, expiresAt } = order.payment;
+  const settled = await Order.findOneAndUpdate({
+    _id: order._id, status: { $in: pending }, "payment.status": "pending", "payment.id": id,
+    "payment.provider": provider, "payment.amount": amount, "payment.currency": currency,
+    "payment.expiresAt": { $eq: expiresAt, $gt: now },
+  }, {
+    $set: { "payment.status": "paid" },
+    $push: { "payment.history": { status: "paid", at: now, source: "demo_qr" } },
+  }, { new: true }).select(noHistory);
+  if (!settled) return res.sendStatus(410);
+  void telegram.publish("payment.paid", settled);
+  res.json(qr.publicView(settled.payment));
+}));
 router.param("id", (req, res, next, id) => validId.test(id) ? next() : res.sendStatus(404));
 
 router.get("/admin", requireAdmin, handle(async (req, res) => {
@@ -111,7 +157,11 @@ router.post("/admin/:id/cash", requireAdmin, handle(async (req, res) => {
 router.get("/orders/:id", requireOrderAccess, handle(async (req, res) => {
   const order = await Order.findById(req.params.id).select(noHistory);
   if (!order?.payment?.id) return res.sendStatus(404);
-  res.json(view(order));
+  const payment = view(order);
+  if (payment.status === "pending" && qr.providers.includes(payment.provider) && payment.expiresAt) {
+    payment.qrToken = qr.issue(order.payment, getSecret());
+  }
+  res.json(payment);
 }));
 
 router.put("/orders/:id/provider", requireOrderAccess, handle(async (req, res) => {
