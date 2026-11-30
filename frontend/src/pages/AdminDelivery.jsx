@@ -9,19 +9,24 @@ import { reservationLabel } from "../i18n/reservations";
 import { deliveryRequest } from "../services/delivery";
 
 const states = ["unassigned", "assigned", "accepted", "picked_up", "en_route", "delivered", "cancelled"];
+const courierErrors = new Set(["courier_busy", "courier_unavailable"]);
 const terminal = state => ["delivered", "cancelled"].includes(state);
 const api = (path, options) => deliveryRequest("/admin" + path, { admin: true, ...options });
 
-function CourierForm({ courier, language, onSave, busy }) {
+function CourierForm({ courier, resetting, language, onSave, busy }) {
   const t = key => deliveryLabel(language, key);
   return <form onSubmit={event => {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(event.currentTarget));
     onSave(courier?._id, values);
   }}>
-    <label className="pos-field">{reservationLabel(language, "name")}<input name="name" required maxLength={80} defaultValue={courier?.name} /></label>
-    <label className="pos-field">{t("username")}<input name="username" required maxLength={40} defaultValue={courier?.username} /></label>
-    <label className="pos-field">{t("password")}<input name="password" type="password" autoComplete="new-password" required={!courier} minLength={12} maxLength={72} /></label>
+    {resetting ? <p>{courier.name} · {courier.username}</p> : <>
+      <label className="pos-field">{reservationLabel(language, "name")}<input name="name" required maxLength={80} defaultValue={courier?.name} /></label>
+      <label className="pos-field">{t("username")}<input name="username" required maxLength={40} defaultValue={courier?.username} /></label>
+    </>}
+    {(resetting || !courier) && <label className="pos-field">{t(resetting ? "newPassword" : "password")}
+      <input name="password" type="password" autoComplete="new-password" required minLength={12} maxLength={72} />
+    </label>}
     <button className="pos-button pos-button--primary" disabled={busy}>{t("save")}</button>
   </form>;
 }
@@ -56,8 +61,9 @@ export default function AdminDelivery() {
   const t = key => deliveryLabel(language, key);
   const [filter, setFilter] = useState("");
   const [editing, setEditing] = useState(null);
+  const [resetting, setResetting] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState(null);
   const [preview, setPreview] = useState(null);
   const loader = useCallback(async () => {
     const [orders, couriers, settings] = await Promise.all([
@@ -68,15 +74,24 @@ export default function AdminDelivery() {
   const { data, load, error: loadError } = useDeliveryData(loader, !loading);
   const run = async action => {
     if (busy) return;
-    setBusy(true); setError(false);
+    setBusy(true); setError(null);
     try { await action(); await load(); }
-    catch { setError(true); }
+    catch (reason) {
+      setError(courierErrors.has(reason.code) ? reason.code : "error");
+      if (reason.status === 409) await load();
+    }
     finally { setBusy(false); }
   };
   const saveCourier = (id, body) => run(async () => {
-    await api("/couriers" + (id ? "/" + id : ""), { method: id ? "PUT" : "POST", body });
+    const path = "/couriers" + (id ? "/" + id : "");
+    await api(resetting ? path + "/password" : path, { method: resetting ? "PATCH" : id ? "PUT" : "POST", body });
     setEditing(null);
+    setResetting(false);
   });
+  const selectCourier = (courier, reset = false) => {
+    setEditing(courier);
+    setResetting(reset);
+  };
   const previewProvider = provider => run(async () => {
     const { center, radiusKm } = data.settings;
     const offset = Math.min(radiusKm / 4, 1) / 111;
@@ -85,7 +100,7 @@ export default function AdminDelivery() {
   });
 
   return <AdminLayout title={t("logistics")}>
-    {(error || loadError) && <p className="pos-alert" role="alert">{t("error")}</p>}
+    {(error || loadError) && <p className="pos-alert" role="alert">{t(error || "error")}</p>}
     <section className="pos-panel">
       <h2>{t("delivery")}</h2>
       <label className="pos-field">{t("history")}<select value={filter} onChange={event => setFilter(event.target.value)}>
@@ -120,16 +135,19 @@ export default function AdminDelivery() {
       <section className="pos-panel">
         <h2>{t("couriers")}</h2>
         {data.couriers.map(courier => <article key={courier._id} className="pos-product-row">
-          <div><strong>{courier.name}</strong><p>{t(!courier.active ? "disabled" : courier.busy ? "busy" : "free")}</p></div>
-          {courier.active && <div>
-            <button className="pos-button pos-button--quiet" disabled={busy} onClick={() => setEditing(courier)}>{t("edit")}</button>
-            <button className="pos-button pos-button--quiet" disabled={busy || courier.busy} onClick={() => {
-              if (window.confirm(t("remove"))) run(() => api("/couriers/" + courier._id, { method: "DELETE" }));
-            }}>{t("remove")}</button>
-          </div>}
+          <div><strong>{courier.name}</strong><p>{courier.username} · {t(!courier.active ? "disabled" : courier.busy ? "busy" : "free")}</p></div>
+          <div className="pos-row-actions">
+            <button className="pos-button pos-button--quiet" disabled={busy} onClick={() => selectCourier(courier)}>{t("edit")}</button>
+            <button className="pos-button pos-button--quiet" disabled={busy} onClick={() => selectCourier(courier, true)}>{t("resetPassword")}</button>
+            {courier.active ? <button className="pos-button pos-button--quiet" disabled={busy || courier.busy} onClick={() => {
+              if (window.confirm(t("deactivate"))) run(() => api("/couriers/" + courier._id, { method: "DELETE" }));
+            }}>{t("deactivate")}</button> : <button className="pos-button pos-button--quiet" disabled={busy} onClick={() => {
+              run(() => api("/couriers/" + courier._id + "/activate", { method: "POST" }));
+            }}>{t("activate")}</button>}
+          </div>
         </article>)}
-        <CourierForm key={editing?._id || "new"} courier={editing} language={language} busy={busy} onSave={saveCourier} />
-        {editing && <button className="pos-button pos-button--quiet" onClick={() => setEditing(null)}>{reservationLabel(language, "cancel")}</button>}
+        <CourierForm key={editing ? editing._id + ":" + resetting : "new"} courier={editing} resetting={Boolean(editing && resetting)} language={language} busy={busy} onSave={saveCourier} />
+        {editing && <button className="pos-button pos-button--quiet" disabled={busy} onClick={() => selectCourier(null)}>{reservationLabel(language, "cancel")}</button>}
       </section>
       <section className="pos-panel">
         <h2>{t("tariffs")}</h2>

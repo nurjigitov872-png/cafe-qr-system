@@ -48,7 +48,10 @@ async function courierOnly(req, res, next) {
   try {
     const claims = verifyToken(req.get("Authorization")?.match(/^Bearer (\S+)$/i)?.[1]);
     if (claims.role !== "courier" || !service.objectId.test(claims.sub) || !Number.isSafeInteger(claims.version)) return res.sendStatus(403);
-    const courier = await Courier.findOne({ _id: claims.sub, active: true, sessionVersion: claims.version });
+    const session = claims.version === 0
+      ? { $or: [{ sessionVersion: 0 }, { sessionVersion: { $exists: false } }] }
+      : { sessionVersion: claims.version };
+    const courier = await Courier.findOne({ _id: claims.sub, active: true, ...session });
     if (!courier) return res.sendStatus(403);
     req.courier = courier;
     next();
@@ -123,14 +126,20 @@ router.get("/admin/couriers", requireAdmin, handle(async (req, res) => {
   res.json(couriers.map(({ _id, name, username, active }) => ({ _id, name, username, active, busy: assigned.has(String(_id)) })));
 }));
 
+async function hashCourierPassword(password) {
+  if (typeof password !== "string" || password.length < 12 || Buffer.byteLength(password) > 72) {
+    throw new BookingError(400, "invalid");
+  }
+  return bcrypt.hash(password, 12);
+}
+
 async function courierInput(body, creating) {
   const name = service.text(body?.name, 80, true);
   const username = service.text(body?.username, 40, true).toLowerCase();
   if (!usernamePattern.test(username)) throw new BookingError(400, "invalid");
   const password = body?.password;
-  if (creating || password) {
-    if (typeof password !== "string" || password.length < 12 || Buffer.byteLength(password) > 72) throw new BookingError(400, "invalid");
-    return { name, username, passwordHash: await bcrypt.hash(password, 12) };
+  if (creating || (password !== undefined && password !== "")) {
+    return { name, username, passwordHash: await hashCourierPassword(password) };
   }
   return { name, username };
 }
@@ -141,12 +150,30 @@ router.post("/admin/couriers", requireAdmin, handle(async (req, res) => {
 }));
 router.put("/admin/couriers/:id", requireAdmin, handle(async (req, res) => {
   const update = await courierInput(req.body, false);
-  const courier = await Courier.findOneAndUpdate({ _id: req.params.id, active: true }, {
+  const courier = await Courier.findByIdAndUpdate(req.params.id, {
     $set: update, ...(update.passwordHash && { $inc: { sessionVersion: 1 } }),
   }, { new: true });
   if (!courier) throw new BookingError(404, "missing");
+  if (update.passwordHash) loginAttempts.delete(courier.username);
   res.json({ _id: courier._id, name: courier.name, username: courier.username, active: courier.active });
 }));
+
+router.patch("/admin/couriers/:id/password", requireAdmin, handle(async (req, res) => {
+  const passwordHash = await hashCourierPassword(req.body?.password);
+  const courier = await Courier.findByIdAndUpdate(req.params.id, {
+    $set: { passwordHash }, $inc: { sessionVersion: 1 },
+  }).select("username");
+  if (!courier) throw new BookingError(404, "missing");
+  loginAttempts.delete(courier.username);
+  res.sendStatus(204);
+}));
+
+router.post("/admin/couriers/:id/activate", requireAdmin, handle(async (req, res) => {
+  const courier = await Courier.findByIdAndUpdate(req.params.id, { $set: { active: true } });
+  if (!courier) throw new BookingError(404, "missing");
+  res.sendStatus(204);
+}));
+
 router.delete("/admin/couriers/:id", requireAdmin, handle(async (req, res) => {
   await mongoose.connection.transaction(async session => {
     const courier = await Courier.findOneAndUpdate({ _id: req.params.id, active: true }, {

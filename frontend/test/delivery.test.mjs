@@ -4,7 +4,7 @@ import fs from "node:fs";
 import { deliveryLabel } from "../src/i18n/delivery.js";
 
 test("Delivery labels cover the customer, courier and logistics flows in four languages", () => {
-  for (const key of ["delivery", "logistics", "address", "en_route", "code", "stale", "background", "tariffs"]) {
+  for (const key of ["delivery", "logistics", "address", "en_route", "code", "stale", "background", "tariffs", "activate", "deactivate", "resetPassword", "newPassword", "courier_busy", "courier_unavailable"]) {
     for (const language of ["ky", "ru", "en", "tr"]) assert.notEqual(deliveryLabel(language, key), key);
   }
 });
