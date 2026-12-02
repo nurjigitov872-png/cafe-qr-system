@@ -1,10 +1,11 @@
 // Validate before importing database/Telegram/push modules or opening a listener.
 const { initializeEnvironment } = require("./config/environment");
+const { diagnostic } = require("./config/environmentDiagnostic");
 function main() {
   let config;
   try { config = initializeEnvironment(); }
-  catch {
-    console.error("Backend configuration rejected. Check APP_ENV and its isolated environment file; details withheld.");
+  catch (error) {
+    console.error(diagnostic(error));
     process.exitCode = 1;
     return;
   }

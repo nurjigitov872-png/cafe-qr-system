@@ -47,6 +47,7 @@ function boot(env) {
   const express = Object.assign(() => app, { json() {}, urlencoded() {} });
   class SocketServer { use() {} on() {} }
   vm.runInNewContext(serverSource, { module: entry, console: { error: (...args) => logs.push(args.join(" ")), log() {} }, process: fakeProcess, require(name) {
+    if (name === "./config/environmentDiagnostic") return require("../src/config/environmentDiagnostic");
     if (name === "./config/environment") return { initializeEnvironment: () => validateEnvironment(env) };
     calls.imports.push(name);
     if (name === "express") return express;
@@ -109,4 +110,52 @@ test("frontend local configuration matches backend origin, API prefix and CORS p
   const backend = validateEnvironment(local());
   const frontend = resolveConnections({ VITE_APP_ENV: "local", VITE_API_URL: "http://localhost:" + backend.port }, { development: true, pageOrigin: backend.allowedOrigins[0] });
   assert.equal(frontend.apiBaseUrl, "http://localhost:10000/api"); assert.equal(frontend.socketOrigin, "http://localhost:10000");
+});
+
+test("startup reports only the first invalid environment key", () => {
+  const marker = "PRIVATE_CREDENTIAL_93849";
+  const base = {
+    ...remote("staging"),
+    CLIENT_URL: "https://cafe-qr-staging.vercel.app",
+    CUSTOMER_TELEGRAM_ENABLED: "true",
+    CUSTOMER_TELEGRAM_BOT_TOKEN: "123:" + "x".repeat(20),
+    CUSTOMER_TELEGRAM_WEBHOOK_SECRET: "x".repeat(32),
+    CUSTOMER_TELEGRAM_APP_URL: "https://cafe-qr-staging.vercel.app",
+    CUSTOMER_TELEGRAM_WELCOME_PHOTO: "https://cafe-qr-staging.vercel.app/images/telegram-welcome.jpg",
+  };
+  assert.equal(validateEnvironment(base).appEnv, "staging");
+  const cases = [
+    ["APP_ENV", marker],
+    ["NODE_ENV", marker],
+    ["ADMIN_PASSWORD", "short"],
+    ["MONGO_EXPECTED_HOST", marker],
+    ["MONGO_EXPECTED_DATABASE", marker],
+    ["TELEGRAM_ENABLED", undefined],
+    ["VAPID_PRIVATE_KEY", marker],
+    ["CORS_ORIGIN", "https://user:" + marker + "@frontend.invalid"],
+    ["CUSTOMER_TELEGRAM_ENABLED", "TRUE"],
+    ["CUSTOMER_TELEGRAM_BOT_TOKEN", marker],
+    ["CUSTOMER_TELEGRAM_WEBHOOK_SECRET", marker],
+    ["CUSTOMER_TELEGRAM_APP_URL", base.CLIENT_URL + "/telegram"],
+    ["CUSTOMER_TELEGRAM_WELCOME_PHOTO", undefined],
+    ["CUSTOMER_TELEGRAM_TEST_CHAT_ID", "-100"],
+  ];
+  for (const [key, value] of cases) {
+    const { logs, calls, fakeProcess } = boot({ ...base, [key]: value });
+    assert.equal(fakeProcess.exitCode, 1);
+    assert.deepEqual(calls.imports, []);
+    assert.deepEqual(logs, ["Backend configuration rejected: " + key]);
+  }
+  assert.deepEqual(boot({ ...base, CLIENT_URL: "https://other.invalid" }).logs,
+    ["Backend configuration rejected: CUSTOMER_TELEGRAM_APP_URL"]);
+  assert.deepEqual(boot({ ...base, CUSTOMER_TELEGRAM_WELCOME_PHOTO: "https://user:" + marker + "@media.invalid/photo.jpg" }).logs,
+    ["Backend configuration rejected: CUSTOMER_TELEGRAM_WELCOME_PHOTO"]);
+  assert.deepEqual(boot({ ...base, SMART_TELEGRAM_ENABLED: "true" }).logs,
+    ["Backend configuration rejected: SMART_TELEGRAM_BOT_TOKEN"]);
+});
+
+test("unknown errors cannot add messages or forged keys to diagnostics", () => {
+  const { diagnostic } = require("../src/config/environmentDiagnostic");
+  const error = Object.assign(new Error("PRIVATE_CREDENTIAL_93849"), { key: "PRIVATE_CREDENTIAL_93849" });
+  assert.equal(diagnostic(error), "Backend configuration rejected. Details withheld.");
 });
