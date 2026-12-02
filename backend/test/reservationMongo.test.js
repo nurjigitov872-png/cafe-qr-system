@@ -722,6 +722,7 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
       const originalFetch = global.fetch;
       const env = {
         SMART_TELEGRAM_ENABLED: "true",
+        CLIENT_URL: "https://smart-staging.example.invalid",
         SMART_TELEGRAM_BOT_TOKEN: "12345:synthetic",
         SMART_TELEGRAM_CHAT_ID: "-10000001",
         SMART_TELEGRAM_PRODUCTION_BOT_ID: "54321",
@@ -761,13 +762,17 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
         await Promise.all([telegram.processQueue(), telegram.processQueue()]);
         await telegram.processQueue();
         assert.equal(sent.length, 1);
-        assert.match(sent[0].text, /^\[STAGING\]/);
+        assert.match(sent[0].text, /^<b>\[STAGING\] SMART CAFÉ<\/b>/);
         assert.doesNotMatch(sent[0].text, /PRIVATE/);
         assert.ok(sent[0].text.includes("Заказ №" + id.slice(-8).toUpperCase()));
-        assert.match(sent[0].text, /Акыркы төлөм суммасы: 90,00 сом\nТөлөм ыкмасы: MBANK · DEMO\nТөлөм статусу: Күтүүдө/);
-        assert.match(sent[0].text, /Бишкек убактысы: \d{2}\.\d{2}\.\d{4} \| \d{2}:\d{2}\n\nТамактар\n• .+ × 2 · 45,00 сом \/ даана/);
+        assert.match(sent[0].text, /Акыркы төлөм суммасы: <b>90,00 сом<\/b>/);
+        assert.match(sent[0].text, /Төлөм ыкмасы: <b>MBANK · DEMO<\/b>\nТөлөм статусу: <b>Күтүүдө<\/b>/);
+        assert.match(sent[0].text, /Бишкек убактысы: \d{2}\.\d{2}\.\d{4} \| \d{2}:\d{2}/);
+        assert.match(sent[0].text, /Тамактар<\/b>\n• .+ × 2 · 45,00 сом \/ даана/);
         assert.equal(sent[0].chat_id, env.SMART_TELEGRAM_CHAT_ID);
-        assert.equal(sent[0].parse_mode, undefined);
+        assert.equal(sent[0].parse_mode, "HTML");
+        assert.deepEqual(sent[0].reply_markup.inline_keyboard.flat().map(button => button.url),
+          [env.CLIENT_URL + "/admin/orders", env.CLIENT_URL + "/admin/payments"]);
         assert.ok(await Order.exists({ _id: id }));
         assert.equal((await call("/orders/" + id, "GET", null, receipt.orderToken)).status, 200);
 
@@ -799,7 +804,7 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
           ...entity, items: Array.from({ length: 40 }, () => ({ name: "\n" + "🍜".repeat(100), qty: 2 })),
         });
         assert.ok(longEvent.text.length < 4096);
-        assert.match(longEvent.text, / × 2\n…$/);
+        assert.match(longEvent.text, / × 2\n…\n━+/);
 
         outcome = "rate_limited";
         await Promise.all([telegram.publish("courier.delivered", entity), telegram.publish("courier.delivered", entity)]);
@@ -829,8 +834,11 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
 
         outcome = "rate_limited";
         await telegram.publish("reservation.new", entity);
-        await queue.updateOne({ kind: "reservation.new" }, { $set: { attempts: 3 } });
+        await queue.updateOne({ kind: "reservation.new" }, { $set: { attempts: 3, formatVersion: 2, text: "[STAGING] legacy text" } });
         await telegram.processQueue();
+        assert.equal(sent.at(-1).text, "[STAGING] legacy text");
+        assert.equal(sent.at(-1).parse_mode, undefined);
+        assert.equal(sent.at(-1).reply_markup, undefined);
         const exhausted = (await list(adminPath + "?issues=true")).find(event => event.kind === "reservation.new");
         assert.equal(exhausted.state, "failed");
         assert.equal(exhausted.attempts, 4);
@@ -852,7 +860,8 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
         outcome = "sent";
         await Promise.all([telegram.processQueue(), telegram.processQueue()]);
         assert.equal(sent.length, 6);
-        assert.match(sent.at(-1).text, /Акыркы төлөм суммасы: 90,00 сом\nТөлөм ыкмасы: MBANK · DEMO\nТөлөм статусу: Төлөндү/);
+        assert.match(sent.at(-1).text, /Акыркы төлөм суммасы: <b>90,00 сом<\/b>/);
+        assert.match(sent.at(-1).text, /Төлөм ыкмасы: <b>MBANK · DEMO<\/b>\nТөлөм статусу: <b>Төлөндү<\/b>/);
         const unexpanded = (await list(adminPath)).filter(event => event.kind === "payment.paid");
         assert.equal(unexpanded.length, 1);
         assert.equal(unexpanded[0].preview, undefined);
@@ -861,9 +870,16 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
         assert.ok(matching.every(event => event.entityId === id && event.state === "sent"));
         const paymentPreview = matching.find(event => event.kind === "payment.paid");
         assert.equal(paymentPreview.preview, sent.at(-1).text);
+        assert.equal(paymentPreview.previewFormat, "html");
+        assert.deepEqual(paymentPreview.previewActions, sent.at(-1).reply_markup.inline_keyboard.flat());
         assert.ok(Date.parse(paymentPreview.sentAt) > 0);
         assert.equal(paymentPreview.text, undefined);
         assert.deepEqual(await list(adminPath + "?preview=true&search=%2E%2A"), []);
+        await queue.updateOne({ _id: paymentPreview._id }, { $set: { formatVersion: 2, text: "[STAGING] retained 2.0 preview" } });
+        const legacy = (await list(adminPath + "?" + search)).find(event => event.kind === "payment.paid");
+        assert.equal(legacy.preview, "[STAGING] retained 2.0 preview");
+        assert.equal(legacy.previewFormat, "plain");
+        assert.equal(legacy.previewActions, undefined);
         await queue.updateOne({ _id: paymentPreview._id }, { $unset: { formatVersion: 1 } });
         assert.equal((await list(adminPath + "?" + search)).find(event => event.kind === "payment.paid").preview, undefined);
 
@@ -1003,7 +1019,7 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
           if (notifications.length < 2) await new Promise(resolve => setTimeout(resolve, 20));
         }
         assert.deepEqual(notifications.map(event => event.kind).sort(), ["payment.paid", "payment.review"]);
-        assert.ok(notifications.every(event => event.text.includes("Акыркы төлөм суммасы: 90,00 сом\nТөлөм ыкмасы: MBANK") && !event.text.includes("BANK001")));
+        assert.ok(notifications.every(event => event.text.includes("Акыркы төлөм суммасы: <b>90,00 сом</b>") && event.text.includes("Төлөм ыкмасы: <b>MBANK</b>") && !event.text.includes("BANK001")));
         process.env.APP_ENV = "production";
         try { assert.equal((await call(settingsPath, "GET", null, stagingAdmin)).status, 404); }
         finally { process.env.APP_ENV = "staging"; }

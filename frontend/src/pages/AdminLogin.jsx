@@ -1,8 +1,12 @@
 import React, { useState } from "react";
+import { useLocation } from "react-router-dom";
+import { telegramAdminPath } from "../utils/telegramAdminLinks.mjs";
+import { smartTelegramEnabled } from "../config/smartTelegram";
 import { loginAdmin } from "../services/api";
 import { Icon } from "../components/AdminUI";
 import "../admin.css";
 export default function AdminLogin() {
+  const { state } = useLocation();
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -14,7 +18,7 @@ export default function AdminLogin() {
       if (!data.token) throw new Error("Login failed");
       localStorage.setItem("admin_token", data.token);
       localStorage.setItem("admin", JSON.stringify(data.admin || { username }));
-      window.location.href = "/admin/dashboard";
+      window.location.href = (smartTelegramEnabled && telegramAdminPath(state?.returnTo)) || "/admin/dashboard";
     } catch { setError("Кирүү мүмкүн болгон жок. Логинди, сырсөздү жана интернет байланышын текшериңиз."); }
     finally { setLoading(false); }
   };

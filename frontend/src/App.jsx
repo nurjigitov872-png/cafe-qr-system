@@ -1,7 +1,8 @@
+import { telegramAdminPath } from "./utils/telegramAdminLinks.mjs";
 import PushTestPage from "./pages/PushTestPage";
 import NotificationCenter from "./components/NotificationCenter";
 import React from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 
 import MenuPage from "./pages/MenuPage";
 import SuccessPage from "./pages/SuccessPage";
@@ -31,8 +32,10 @@ import { deliveryEnabled } from "./config/delivery";
 import { pickupEnabled } from "./config/pickup";
 
 function RequireAdmin({ children }) {
+  const { pathname } = useLocation();
   const token = localStorage.getItem("admin_token");
-  if (!token) return <Navigate to="/admin/login" replace />;
+  const returnTo = smartTelegramEnabled ? telegramAdminPath(pathname) : undefined;
+  if (!token) return <Navigate to="/admin/login" state={returnTo ? { returnTo } : undefined} replace />;
   return children;
 }
 

@@ -2,6 +2,9 @@ import React, { useCallback, useState } from "react";
 import { Bell, Bike, CalendarDays, CircleAlert, CircleCheck, CircleX, CreditCard, Package, ShoppingBag, UserRound, Utensils } from "lucide-react";
 import AdminLayout from "../components/AdminLayout";
 import { DashboardDialog, DashboardMetrics, DashboardPages, DashboardSelect, DashboardSkeleton } from "../components/DashboardControls";
+import { Link } from "react-router-dom";
+import { telegramPreviewPath } from "../utils/telegramAdminLinks.mjs";
+import { telegramPreviewParts } from "../utils/telegramPreview.mjs";
 import { API } from "../config/connections";
 import { authHeaders } from "../services/api";
 import useCustomerPreferences from "../i18n/useCustomerPreferences";
@@ -33,6 +36,29 @@ function EventIcon({ entry }) {
   const Icon = (entry.kind === "order.new" ? newOrderIcons[entry.channel]
     : entry.kind === "order.status" ? orderIcons[entry.orderStatus] : eventIcons[entry.kind]) ?? Bell;
   return <span className="smart-metric-icon telegram-event-icon"><Icon size={19} aria-hidden="true" /></span>;
+}
+
+function previewHeadline(entry) {
+  const lines = entry.preview.split("\n");
+  return entry.previewFormat === "html"
+    ? telegramPreviewParts(lines[1] ?? lines[0]).map(part => part.text).join("")
+    : lines[0];
+}
+
+function MessagePreview({ entry }) {
+  const parts = entry.previewFormat === "html" ? telegramPreviewParts(entry.preview) : [{ text: entry.preview }];
+  const actions = entry.previewActions?.flatMap(action => {
+    const path = telegramPreviewPath(action.url, window.location.origin);
+    return path ? [{ text: action.text, path }] : [];
+  }) ?? [];
+  return <>
+    <div className="telegram-preview-text">{parts.map(({ bold, text }, index) =>
+      bold ? <strong key={index}>{text}</strong> : <React.Fragment key={index}>{text}</React.Fragment>
+    )}</div>
+    {actions.length > 0 && <div className="telegram-preview-actions">{actions.map(({ text, path }) =>
+      <Link key={path} className="pos-button pos-button--quiet" to={path}>{text}</Link>
+    )}</div>}
+  </>;
 }
 
 export default function AdminSmartTelegram() {
@@ -95,7 +121,7 @@ export default function AdminSmartTelegram() {
           <EventIcon entry={entry} />
           <div className="telegram-history-content">
             <strong>{t(entry.kind || "unknown")}{shortOrder(entry)}{entry.demo && " · DEMO"}</strong>
-            {entry.preview && <p className="telegram-preview-excerpt">{entry.preview.split("\n")[0]}</p>}
+            {entry.preview && <p className="telegram-preview-excerpt">{previewHeadline(entry)}</p>}
             <div className="telegram-history-meta">
               <span className="smart-badge" data-tone={entry.state}>{t(entry.state)}</span>
               <span>{entry.sentAt ? t("sentAt") : d("updated")} · {formatDate(entry.sentAt || entry.updatedAt || entry.createdAt)}</span>
@@ -122,7 +148,7 @@ export default function AdminSmartTelegram() {
         </dl>
         {selected.state === "sent" && <section className="telegram-preview" aria-label={t("preview")}>
           <h3>{t("preview")}</h3>
-          {selected.preview ? <div className="telegram-preview-text">{selected.preview}</div> : <p>{t("previewUnavailable")}</p>}
+          {selected.preview ? <MessagePreview entry={selected} /> : <p>{t("previewUnavailable")}</p>}
         </section>}
       </DashboardDialog>}
     </div>

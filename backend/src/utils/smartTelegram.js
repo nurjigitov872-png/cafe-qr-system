@@ -1,7 +1,7 @@
 const mongoose = require("mongoose");
 const { randomUUID } = require("node:crypto");
 const { smartTelegramConfig } = require("../config/integrations");
-const { events, message, formatVersion } = require("./smartTelegramMessage");
+const { events, message, formatVersion, messageLimit, keyboard } = require("./smartTelegramMessage");
 
 const enabled = (env = process.env) => env.APP_ENV === "staging" && env.SMART_TELEGRAM_ENABLED === "true";
 
@@ -10,14 +10,20 @@ const throttleCollection = () => mongoose.connection.collection("smartTelegramTh
 const maxAttempts = 4;
 const leaseMs = 30_000;
 
-async function send(text, config) {
+async function send(event, config) {
   try {
+    const html = event.formatVersion === formatVersion;
+    const markup = html ? keyboard(event) : undefined;
     const response = await fetch("https://api.telegram.org/bot" + config.token + "/sendMessage", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: config.chat, text }), signal: AbortSignal.timeout(5000), redirect: "error",
+      body: JSON.stringify({
+        chat_id: config.chat, text: event.text,
+        ...(html && { parse_mode: "HTML", link_preview_options: { is_disabled: true } }),
+        ...(markup && { reply_markup: markup }),
+      }), signal: AbortSignal.timeout(5000), redirect: "error",
     });
     const result = await response.json();
-    if (response.ok && result.ok === true) return { state: "sent" };
+    if (response.ok && result.ok === true) return { state: "sent", ...(html && { actions: markup?.inline_keyboard.flat() ?? [] }) };
     if (response.status === 429 && result.ok === false && result.error_code === 429) {
       const seconds = result.parameters?.retry_after;
       return {
@@ -65,13 +71,14 @@ async function processQueue() {
       $inc: { attempts: 1 },
     }, { sort: { nextAttemptAt: 1, _id: 1 }, returnDocument: "after" });
     if (!event) return;
-    const result = await send(event.text, config);
+    const result = await send(event, config);
     const updatedAt = new Date();
     const retry = result.retryMs && event.attempts < maxAttempts;
     await queue.updateOne({ _id: event._id, state: "sending", lease }, {
       $set: { state: retry ? "retrying" : result.state, updatedAt,
         ...(result.reason && { reason: result.reason }),
         ...(result.state === "sent" && { sentAt: updatedAt }),
+        ...(result.actions && { sentActions: result.actions }),
         ...(retry && { nextAttemptAt: new Date(+updatedAt + result.retryMs) }) },
       $unset: { lease: "", leaseUntil: "", ...(!retry && { nextAttemptAt: "" }), ...(!result.reason && { reason: "" }) },
     });
@@ -127,19 +134,24 @@ async function list(page, issuesOnly, { kind, state, from, to, search, preview }
     queue.find(filter, { projection: {
       kind: 1, entityId: 1, demo: 1, state: 1, attempts: 1, reason: 1,
       createdAt: 1, updatedAt: 1, nextAttemptAt: 1, sentAt: 1, channel: 1, orderStatus: 1,
-      ...(preview && { text: 1, formatVersion: 1 }),
+      ...(preview && { text: 1, formatVersion: 1, sentActions: 1 }),
     } }).sort({ createdAt: -1, _id: -1 }).skip(page * 50).limit(51).toArray(),
     queue.aggregate([{ $group: {
       _id: { $ifNull: ["$state", "unknown"] }, count: { $sum: 1 }, attempts: { $sum: "$attempts" },
     } }]).toArray(),
   ]);
-  const notifications = rows.slice(0, 50).map(({ text, formatVersion: version, ...row }) => ({
-    ...row,
-    state: row.state ?? "unknown",
-    ...(row.state === "sent" && { sentAt: row.sentAt ?? row.updatedAt }),
-    ...(preview && row.state === "sent" && version === formatVersion && typeof text === "string" &&
-      text.length <= 4096 && text.startsWith("[STAGING] ") && { preview: text }),
-  }));
+  const notifications = rows.slice(0, 50).map(({ text, formatVersion: version, sentActions, ...row }) => {
+    const html = version === formatVersion && typeof text === "string" && text.startsWith("<b>[STAGING] SMART CAFÉ</b>");
+    const plain = version === 2 && typeof text === "string" && text.startsWith("[STAGING] ");
+    const show = preview && row.state === "sent" && (html || plain) && text.length <= messageLimit;
+    return {
+      ...row,
+      state: row.state ?? "unknown",
+      ...(row.state === "sent" && { sentAt: row.sentAt ?? row.updatedAt }),
+      ...(show && { preview: text, previewFormat: html ? "html" : "plain" }),
+      ...(show && html && { previewActions: Array.isArray(sentActions) ? sentActions : [] }),
+    };
+  });
   return { notifications, totals, next: rows.length > 50 };
 }
 

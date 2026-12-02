@@ -11,6 +11,8 @@
 .telegram-history-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 4px; color: var(--smart-muted); font-size: .82rem; }
 .telegram-preview-excerpt { margin: 3px 0; color: var(--smart-muted); }
 .telegram-history-reason { margin: 3px 0 0; font-size: .82rem; color: #efd194; }
+.telegram-preview-actions { display: grid; gap: 6px; margin-top: 8px; }
+.telegram-preview-actions > a { justify-content: center; }
 .telegram-preview { margin-top: 15px; }
 .telegram-preview-text { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--pos-sidebar); padding: 14px; border: 1px solid var(--pos-line); border-radius: 11px; }
 @media (max-width: 580px) {
