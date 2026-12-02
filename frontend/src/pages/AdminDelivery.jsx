@@ -183,7 +183,7 @@ export default function AdminDelivery() {
         <DashboardPages page={page} next={data?.next} setPage={setPage} label={p} disabled={busy} />
       </section>}
       {data && <LogisticsTracking live={data.live} enabled={data.gpsEnabled} more={data.moreLive} couriers={couriers}
-        center={data.settings.center} language={language} t={t} d={d} />}
+        center={data.settings.center} language={language} t={t} />}
       {data && <>
         <section className="pos-panel">
           <div className="smart-toolbar"><h2>{t("couriers")}</h2>

@@ -332,6 +332,24 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
     assert.deepEqual(identity(delivery.orderToken).audiences, ["order:" + deliveryId]);
     const trackingResult = await (await call("/delivery/orders/" + deliveryId, "GET", null, delivery.orderToken)).json();
     assert.equal(trackingResult.tracking.lat, zone.center.lat);
+    const mapPath = "/delivery/orders/" + deliveryId + "/live-map";
+    const courierMapPath = runnerPath + "/" + deliveryId + "/live-map";
+    const adminMapPath = "/delivery/admin/orders/" + deliveryId + "/live-map";
+    assert.equal((await call(mapPath)).status, 401);
+    assert.equal((await call(mapPath, "GET", null, otherOrder)).status, 403);
+    assert.equal((await call(courierMapPath, "GET", null, otherCourier)).status, 404);
+    assert.equal((await call(adminMapPath, "GET", null, assignedCourier)).status, 403);
+    for (const [path, bearer] of [[mapPath, delivery.orderToken], [courierMapPath, assignedCourier], [adminMapPath, stagingAdmin]]) {
+      const map = await call(path, "GET", null, bearer);
+      assert.equal(map.status, 200);
+      assert.equal(map.headers.get("cache-control"), "no-store");
+      const snapshot = await map.json();
+      assert.equal(snapshot.tracking.lat, zone.center.lat);
+      assert.equal(snapshot.destination.lat, deliveryInput.point.lat);
+      assert.equal(snapshot.route, null);
+      assert.equal(snapshot.contact, undefined);
+      assert.equal(snapshot.deliveryCode, undefined);
+    }
     const courierDashboardPath = runnerPath + "?view=dashboard";
     const dashboard = await (await call(courierDashboardPath, "GET", null, assignedCourier)).json();
     assert.equal(dashboard.activeCount, 1);
@@ -371,6 +389,9 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
     assert.equal((await call(gpsPath, "PATCH", zone.center, assignedCourier)).status, 409);
     const terminalOrder = await (await call("/delivery/orders/" + deliveryId, "GET", null, delivery.orderToken)).json();
     assert.equal(terminalOrder.tracking, undefined);
+    assert.equal((await call(mapPath, "GET", null, delivery.orderToken)).status, 404);
+    assert.equal((await call(courierMapPath, "GET", null, assignedCourier)).status, 404);
+    assert.equal((await call(adminMapPath, "GET", null, stagingAdmin)).status, 404);
     assert.equal(terminalOrder.deliveryCode, undefined);
     const history = await (await call(runnerPath, "GET", null, assignedCourier)).json();
     assert.equal(history.delivered, 1);

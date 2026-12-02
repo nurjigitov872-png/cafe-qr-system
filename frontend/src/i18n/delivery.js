@@ -17,7 +17,7 @@ const words = {
   center: ["Жеткирүү борбору", "Центр доставки", "Delivery center", "Teslimat merkezi"],
   noOrders: ["Заказдар табылган жок.", "Заказы не найдены.", "No orders found.", "Sipariş bulunamadı."],
   noCouriers: ["Курьерлер кошула элек.", "Курьеры ещё не добавлены.", "No couriers yet.", "Henüz kurye yok."],
-  moreTracking: ["Акыркы 100 жолдогу заказ көрсөтүлдү.", "Показаны последние 100 заказов в пути.", "Showing the latest 100 orders en route.", "Yoldaki son 100 sipariş gösteriliyor."],
+  moreTracking: ["Картада 100гө чейинки активдүү заказ көрсөтүлөт.", "На карте показано до 100 активных заказов.", "The map shows up to 100 active orders.", "Harita en fazla 100 aktif siparişi gösterir."],
   logistics: ["Логистика", "Логистика", "Logistics", "Lojistik"],
   courier: ["Курьер", "Курьер", "Courier", "Kurye"],
   couriers: ["Курьерлер", "Курьеры", "Couriers", "Kuryeler"],

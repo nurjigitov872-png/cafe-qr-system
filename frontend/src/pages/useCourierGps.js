@@ -4,8 +4,8 @@ import { deliveryRequest } from "../services/delivery";
 export default function useCourierGps(shareId, token, onUpdate, onSessionEnd) {
   const [error, setError] = useState(null);
   useEffect(() => {
-    setError(null);
     if (!shareId) return;
+    setError(null);
     if (!navigator.geolocation) { setError("locationError"); return; }
     let lastSent = 0;
     const controller = new AbortController();
@@ -22,7 +22,10 @@ export default function useCourierGps(shareId, token, onUpdate, onSessionEnd) {
         else if (reason.status === 409) void onUpdate();
         else if (reason.status !== 429) setError("gpsUploadError");
       });
-    }, () => { if (!controller.signal.aborted) setError("locationError"); },
+    }, reason => {
+      if (controller.signal.aborted) return;
+      setError(reason.code === 1 ? "gpsDenied" : "locationError");
+    },
     { enableHighAccuracy: true, maximumAge: 4000, timeout: 15000 });
     return () => { controller.abort(); navigator.geolocation.clearWatch(watch); };
   }, [shareId, token, onUpdate, onSessionEnd]);

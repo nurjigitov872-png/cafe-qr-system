@@ -33,7 +33,7 @@ export default function DeliveryOrder() {
         {d("minutes")} · {order.deliveryMinutes} · {d("km")} · {order.deliveryDistanceKm}
       </p>}
       {order.deliveryCode && <p><strong>{d("code")} · {order.deliveryCode}</strong></p>}
-      <DeliveryTracking order={order} language={language} />
+      <DeliveryTracking order={order} orderId={orderId} token={token} language={language} />
       <ul className="cafe-tracking-items">{order.items.map((item, index) => <li key={index}><span>{item.name} × {item.qty}</span><span>{money(item.qty * item.price)}</span></li>)}</ul>
       <p>{d("subtotal")} · {money(order.totalAmount - order.deliveryFee)}</p>
       <p>{d("fee")} · {money(order.deliveryFee)}</p>

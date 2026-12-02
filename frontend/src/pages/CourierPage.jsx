@@ -68,6 +68,7 @@ export default function CourierPage() {
   }, []);
   const sessionEnded = useCallback(() => logout("sessionEnded"), [logout]);
   const gpsError = useCourierGps(shareId, token, load, sessionEnded);
+  useEffect(() => { if (gpsError === "gpsDenied") setSharing(null); }, [gpsError]);
   useEffect(() => {
     if ([401, 403].includes(loadError?.status)) sessionEnded();
   }, [loadError, sessionEnded]);
@@ -170,7 +171,7 @@ export default function CourierPage() {
         {tab === "orders" && data && (active.length ? active.map(order => <CourierOrderCard key={order._id} order={order}
           money={money} p={p} t={t} busy={busy} error={actionError?.id === order._id ? actionError.key : null} onChange={change} />)
           : <section className="courier-panel"><p>{t("noActive")}</p></section>)}
-        {tab === "gps" && data && <CourierTracking enabled={gpsEnabled} order={enRoute ?? active[0]} sharing={Boolean(shareId)}
+        {tab === "gps" && data && <CourierTracking enabled={gpsEnabled} order={enRoute ?? active[0]} token={token} sharing={Boolean(shareId)}
           setSharing={setSharing} error={gpsError} language={language} t={t} />}
         {tab === "history" && <CourierHistory token={token} onSessionEnd={sessionEnded} language={language} money={money} t={t} d={d} p={p} />}
         {tab === "profile" && <section className="courier-panel courier-profile-panel">

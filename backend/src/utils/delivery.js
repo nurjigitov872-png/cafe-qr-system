@@ -166,11 +166,11 @@ function view(order) {
     deliveryDemo, deliveryRevision, courierId, createdAt, updatedAt };
 }
 
-function tracking(order, config) {
-  if (!gpsEnabled() || order.deliveryState !== "en_route" || !order.deliveryGps) return undefined;
+function tracking(order, config, destination) {
+  if (!gpsEnabled() || order.deliveryState !== "en_route" || !order.deliveryGps || !order.deliveryContact) return undefined;
   const { lat, lng, updatedAt } = order.deliveryGps;
-  const point = { lat, lng };
-  const destination = decodeContact(order.deliveryContact).point;
+  const point = position({ lat, lng });
+  destination ??= position(decodeContact(order.deliveryContact).point);
   return { ...point, updatedAt, ...deliveryProviders.internal.estimate(point, destination, config.speedKmh) };
 }
 

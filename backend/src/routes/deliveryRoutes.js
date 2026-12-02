@@ -12,6 +12,7 @@ const { BookingError } = require("../utils/bookingTime");
 const { InvalidOrder } = require("../utils/orderPricing");
 const service = require("../utils/delivery");
 const payments = require("../utils/paymentService");
+const roadRoute = require("../utils/roadRouting").createRoadRouter();
 
 const router = express.Router();
 const usernamePattern = /^[a-z0-9][a-z0-9_.-]{2,39}$/;
@@ -89,6 +90,31 @@ router.get("/orders/:id", requireOrderAccess, handle(async (req, res) => {
   });
 }));
 
+router.get("/orders/:id/live-map", requireOrderAccess, handle((req, res) => liveMap(res, {
+  _id: req.params.id, deliveryState: "en_route", deliveryActive: true,
+})));
+
+router.get("/courier/orders/:id/live-map", courierOnly, handle((req, res) => liveMap(res, {
+  _id: req.params.id, courierId: req.courier._id, deliveryState: "en_route", deliveryActive: true,
+})));
+
+router.get("/admin/orders/:id/live-map", requireAdmin, handle((req, res) => liveMap(res, {
+  _id: req.params.id, deliveryState: { $in: ["unassigned", ...service.activeStates] },
+})));
+
+async function liveMap(res, scope) {
+  if (!service.gpsEnabled()) return res.sendStatus(404);
+  const order = await Order.findOne({ channel: "delivery", ...scope })
+    .select("_id deliveryState deliveryDemo +deliveryContact +deliveryGps");
+  if (!order || !order.deliveryContact) return res.sendStatus(404);
+  const config = await service.settings();
+  const destination = service.position(service.decodeContact(order.deliveryContact).point);
+  const tracking = service.tracking(order, config, destination);
+  const fresh = tracking && Date.now() - +new Date(tracking.updatedAt) <= 30_000;
+  const route = fresh ? await roadRoute(String(order._id), tracking, destination) : null;
+  res.json({ center: config.center, destination, tracking, route, demo: Boolean(order.deliveryDemo) });
+}
+
 router.patch("/orders/:id/cancel", requireOrderAccess, handle(async (req, res) => {
   const order = await service.cancel(req.params.id, req.auth.role === "customer");
   void telegram.publish("order.status", order);
@@ -157,7 +183,7 @@ async function dashboard(req, res, state) {
       _id: { courier: "$courierId", delivery: "$deliveryState", order: "$status" },
       count: { $sum: 1 },
     } }]),
-    trackingOn ? Order.find({ ...base, deliveryActive: true, deliveryState: "en_route" })
+    trackingOn ? Order.find({ ...base, deliveryState: { $in: ["unassigned", ...service.activeStates] } })
       .select("+deliveryGps +deliveryContact").sort({ "deliveryGps.updatedAt": -1, _id: -1 }).limit(101) : [],
     service.settings(),
   ]);
