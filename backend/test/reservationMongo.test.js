@@ -257,7 +257,7 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
     const zone = await (await call("/delivery/zone")).json();
     assert.equal(zone.demo, true);
     assert.equal(zone.gpsEnabled, true);
-    const deliveryInput = { ...checkout, address: "Synthetic test street", house: "1", apartment: "42",
+    const deliveryInput = { ...checkout, address: "Synthetic test street", house: "1", apartment: "42", floor: "4",
       entrance: "2", comment: "Synthetic courier note", point: zone.center, deliveryFee: 1 };
     const deliveryKey = crypto.randomUUID();
     const attemptsForDelivery = await Promise.all(Array.from({ length: 2 }, () =>
@@ -345,6 +345,7 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
       assert.equal(map.headers.get("cache-control"), "no-store");
       const snapshot = await map.json();
       assert.equal(snapshot.tracking.lat, zone.center.lat);
+      assert.ok(Date.parse(snapshot.observedAt) >= Date.parse(snapshot.tracking.updatedAt));
       assert.equal(snapshot.destination.lat, deliveryInput.point.lat);
       assert.equal(snapshot.route, null);
       assert.equal(snapshot.contact, undefined);
@@ -355,6 +356,7 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
     assert.equal(dashboard.activeCount, 1);
     assert.equal(dashboard.orders[0]._id, deliveryId);
     assert.equal(dashboard.orders[0].tracking.lat, zone.center.lat);
+    assert.equal(dashboard.orders[0].contact.floor, "4");
     assert.equal(dashboard.orders[0].contact.point, undefined);
     assert.equal(dashboard.orders[0].deliveryCode, undefined);
     assert.equal((await (await call(courierDashboardPath, "GET", null, otherCourier)).json()).orders.length, 0);

@@ -1,0 +1,43 @@
+.delivery-address { display: grid; gap: 10px; min-width: 0; }
+.delivery-address-title, .delivery-address-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.delivery-address-title > svg { color: var(--cafe-green); flex: none; }
+.delivery-address-title h2, .delivery-address-dialog h2 { margin: 0; font-size: 1.15rem; overflow-wrap: anywhere; }
+.delivery-address-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.delivery-address-grid > *, .delivery-address textarea { min-width: 0; }
+.delivery-address-suggestion { padding: 9px; display: grid; gap: 6px; background: var(--cafe-surface); border-radius: 9px; overflow-wrap: anywhere; }
+.delivery-address-street { grid-column: 1 / -1; }
+.delivery-address p, .delivery-address-dialog p { margin: 0; }
+.delivery-address-coordinates { color: var(--cafe-muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.delivery-address-totals { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 10px; margin: 0; padding: 10px; background: var(--cafe-surface); border-radius: 10px; }
+.delivery-address-totals dd { margin: 0; text-align: end; font-weight: 650; }
+.delivery-quote-loading { padding: 8px; background: var(--cafe-surface); border-radius: 8px; animation: delivery-map-pulse 1.4s ease-in-out infinite alternate; }
+.delivery-address-dialog[open] {
+  --map-border: var(--cafe-border);
+  --map-panel: var(--cafe-panel);
+  --map-text: var(--cafe-text);
+  --map-surface: var(--cafe-surface);
+  position: fixed; inset: 50% auto auto 50%; transform: translate(-50%, -50%); margin: 0;
+  display: grid; gap: 10px; box-sizing: border-box;
+  width: min(790px, calc(100vw - 24px)); max-width: none; max-height: min(91dvh, 870px);
+  padding: 16px; background: var(--cafe-panel); color: var(--cafe-text);
+  border: 1px solid var(--cafe-border); border-radius: 18px; overflow: auto;
+  font: inherit; overflow-wrap: anywhere;
+}
+.delivery-address-dialog::backdrop { background: #111715aa; }
+.delivery-address-dialog > header { justify-content: space-between; }
+.delivery-address-dialog .delivery-leaflet { height: clamp(240px, 42dvh, 485px); }
+.delivery-address-dialog--full[open] { width: calc(100vw - 20px); max-height: calc(100dvh - 20px); }
+.delivery-address-dialog--full .delivery-leaflet { height: 66dvh; }
+.delivery-address-dialog a { color: var(--cafe-green); font-size: .84em; }
+.delivery-zone-legend { display: flex; align-items: center; gap: 7px; }
+.delivery-zone-legend::before { content: ""; width: 14px; height: 14px; flex: none; border: 1px solid #397a50; border-radius: 50%; background: #71ba8740; }
+.delivery-address-fallback { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--cafe-border); background: var(--cafe-surface); border-radius: 10px; }
+@media (max-width: 700px) {
+  .delivery-address-dialog[open] {
+    inset: auto 0 0; transform: none; width: 100%; max-height: 92dvh;
+    border-radius: 18px 18px 0 0; padding: 12px 12px max(12px, env(safe-area-inset-bottom));
+  }
+  .delivery-address-dialog--full[open] { inset: 0; height: 100dvh; max-height: 100dvh; border-radius: 0; align-content: start; }
+  .delivery-address-confirm > button { flex: 1 1 145px; }
+}
+@media (prefers-reduced-motion: reduce) { .delivery-quote-loading { animation: none; } }

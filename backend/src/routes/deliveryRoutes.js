@@ -13,6 +13,7 @@ const { InvalidOrder } = require("../utils/orderPricing");
 const service = require("../utils/delivery");
 const payments = require("../utils/paymentService");
 const roadRoute = require("../utils/roadRouting").createRoadRouter();
+const geocoder = require("../utils/deliveryGeocoder").createDeliveryGeocoder();
 
 const router = express.Router();
 const usernamePattern = /^[a-z0-9][a-z0-9_.-]{2,39}$/;
@@ -63,10 +64,18 @@ async function courierOnly(req, res, next) {
 
 router.get("/zone", handle(async (req, res) => {
   const { center, radiusKm, demo } = await service.settings();
-  res.json({ center, radiusKm, demo, gpsEnabled: service.gpsEnabled() });
+  res.json({ center, radiusKm, demo, gpsEnabled: service.gpsEnabled(), reverseGeocoding: geocoder.enabled() });
 }));
 
 router.post("/quote", handle(async (req, res) => res.json(service.quote(service.position(req.body?.point), await service.settings()))));
+
+router.post("/reverse-geocode", handle(async (req, res) => {
+  if (!geocoder.enabled()) return res.sendStatus(404);
+  const point = service.position(req.body?.point);
+  service.quote(point, await service.settings());
+  const address = await geocoder.reverse(point, req.body?.language);
+  return address ? res.json(address) : res.sendStatus(204);
+}));
 
 router.post("/orders", handle(async (req, res) => {
   const { order, created } = await service.checkout(req.body, req.get("Idempotency-Key"), orderNow(req), req.app.get("restaurantOrderHours"));
@@ -110,9 +119,13 @@ async function liveMap(res, scope) {
   const config = await service.settings();
   const destination = service.position(service.decodeContact(order.deliveryContact).point);
   const tracking = service.tracking(order, config, destination);
-  const fresh = tracking && Date.now() - +new Date(tracking.updatedAt) <= 30_000;
+  const timestamp = +new Date(tracking?.updatedAt);
+  const age = Date.now() - timestamp;
+  const fresh = age >= -5000 && age <= 30_000;
   const route = fresh ? await roadRoute(String(order._id), tracking, destination) : null;
-  res.json({ center: config.center, destination, tracking, route, demo: Boolean(order.deliveryDemo) });
+  const observedAt = new Date();
+  const routeCurrent = fresh && +observedAt - timestamp <= 30_000;
+  res.json({ center: config.center, destination, tracking, route: routeCurrent ? route : null, observedAt, demo: Boolean(order.deliveryDemo) });
 }
 
 router.patch("/orders/:id/cancel", requireOrderAccess, handle(async (req, res) => {
@@ -334,7 +347,7 @@ async function courierDashboard(req, res, match) {
         ...dashboardOrder(order),
         ...(contact && { contact: {
           name: contact.name, phone: contact.phone, address: contact.address, house: contact.house,
-          apartment: contact.apartment, entrance: contact.entrance, comment: contact.comment,
+          apartment: contact.apartment, entrance: contact.entrance, floor: contact.floor, comment: contact.comment,
         } }),
         tracking: gpsEnabled ? service.tracking(order, config) : undefined,
       };

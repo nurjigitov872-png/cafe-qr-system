@@ -59,7 +59,7 @@ export default function CourierOrderCard({ order, money, t, p, busy, error, onCh
       <MapPin size={20} aria-hidden="true" />
       <div>
         <strong>{contact.name}</strong>
-        <p>{[contact.address, contact.house, contact.apartment && t("apartment") + " " + contact.apartment, contact.entrance && t("entrance") + " " + contact.entrance].filter(Boolean).join(" · ")}</p>
+        <p>{[contact.address, contact.house, contact.apartment && t("apartment") + " " + contact.apartment, contact.entrance && t("entrance") + " " + contact.entrance, contact.floor && t("floor") + " " + contact.floor].filter(Boolean).join(" · ")}</p>
         {contact.comment && <p>{t("comment")} · {contact.comment}</p>}
         {phone && <a className="courier-button" href={"tel:" + phone}><Phone size={16} aria-hidden="true" />{t("call")}</a>}
       </div>

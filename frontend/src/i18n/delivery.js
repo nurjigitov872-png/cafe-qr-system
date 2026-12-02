@@ -24,6 +24,7 @@ const words = {
   address: ["Көчө", "Улица", "Street", "Sokak"],
   house: ["Үй", "Дом", "House", "Bina"],
   apartment: ["Батир", "Квартира", "Apartment", "Daire"],
+  floor: ["Кабат", "Этаж", "Floor", "Kat"],
   entrance: ["Подъезд", "Подъезд", "Entrance", "Giriş"],
   comment: ["Курьерге комментарий", "Комментарий курьеру", "Note for the courier", "Kuryeye not"],
   map: ["Даректи картадан белгилеңиз", "Укажите адрес на карте", "Mark the delivery address on the map", "Teslimat adresini haritada işaretleyin"],

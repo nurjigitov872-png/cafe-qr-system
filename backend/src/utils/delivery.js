@@ -91,10 +91,11 @@ function text(value, max, required = false) {
 function contactInput(body) {
   const phone = text(body.phone, 24, true).replace(/[ ()-]/g, "");
   if (!/^\+?\d{7,15}$/.test(phone)) throw new BookingError(400, "invalid");
+  const floor = text(body.floor, 35);
   return {
     name: text(body.name, 80, true), phone, address: text(body.address, 180, true),
     house: text(body.house, 35, true), apartment: text(body.apartment, 35),
-    entrance: text(body.entrance, 35), comment: text(body.comment, 300), point: position(body.point),
+    entrance: text(body.entrance, 35), ...(floor && { floor }), comment: text(body.comment, 300), point: position(body.point),
   };
 }
 

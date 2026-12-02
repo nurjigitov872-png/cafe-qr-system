@@ -7,15 +7,16 @@ import { liveMapLabel } from "../i18n/liveMap";
 import { deliveryRequest } from "../services/delivery";
 import { bookingDay, bookingTime } from "../services/reservations";
 import useDeliveryData from "../pages/useDeliveryData";
+import { isGpsFresh } from "../utils/gpsFreshness.mjs";
 import "./liveDeliveryMap.css";
 
 const LeafletMap = lazy(() => import("./LeafletDeliveryMap"));
 const validPoint = point => Number.isFinite(point?.lat) && Math.abs(point.lat) <= 90 && Number.isFinite(point?.lng) && Math.abs(point.lng) <= 180;
 
-class MapErrorBoundary extends React.Component {
+export class MapErrorBoundary extends React.Component {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
-  componentDidCatch() { this.props.onFail(); }
+  componentDidCatch() { this.props.onFail?.(); }
   render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
 
@@ -30,9 +31,12 @@ export default function LiveDeliveryMap({ path, credentials, language, center, a
   const t = key => deliveryLabel(language, key);
   const d = key => dashboardLabel(language, key);
   const { token, admin } = credentials ?? {};
-  const loader = useCallback(() => deliveryRequest(path, { token, admin }), [path, token, admin]);
+  const loader = useCallback(async () => {
+    const snapshot = await deliveryRequest(path, { token, admin });
+    return { ...snapshot, receivedAt: performance.now() };
+  }, [path, token, admin]);
   const { data, error, load } = useDeliveryData(loader, Boolean(path && (token || admin)), 10000);
-  const [now, setNow] = useState(Date.now);
+  const [now, setNow] = useState(() => performance.now());
   const [tileState, setTileState] = useState("loading");
   const [revision, setRevision] = useState(0);
   const [mapCrashed, setMapCrashed] = useState(false);
@@ -42,11 +46,21 @@ export default function LiveDeliveryMap({ path, credentials, language, center, a
   const tracking = data?.tracking;
   useEffect(() => {
     if (!tracking) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 3000);
+    setNow(performance.now());
+    const timer = setInterval(() => setNow(performance.now()), 1000);
     return () => clearInterval(timer);
-  }, [tracking?.updatedAt]);
-  const stale = tracking && now - Date.parse(tracking.updatedAt) > 30000;
+  }, [tracking?.updatedAt, data?.receivedAt]);
+  useEffect(() => {
+    if (!path) return;
+    const refresh = () => {
+      if (document.visibilityState !== "visible") return;
+      setNow(performance.now());
+      void load();
+    };
+    document.addEventListener("visibilitychange", refresh);
+    return () => document.removeEventListener("visibilitychange", refresh);
+  }, [path, load]);
+  const stale = tracking && !isGpsFresh(tracking.updatedAt, data.observedAt, data.receivedAt, now);
   const route = !stale && !error && data?.route?.kind === "road" ? data.route : null;
   const markers = [
     { key: "restaurant", point: data?.center ?? center },

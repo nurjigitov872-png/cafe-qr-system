@@ -56,9 +56,10 @@ export default function MenuPage({ pickup = false, delivery = false }) {
   const [pickupDetails, setPickupDetails] = useState(() => pickup ? { name: "", phone: "" } : null);
   const pickupKey = useRef(null);
   const qrRequest = useRef(null);
-  const [deliveryDetails, setDeliveryDetails] = useState({ name: "", phone: "", address: "", house: "", apartment: "", entrance: "", comment: "", point: null });
+  const [deliveryDetails, setDeliveryDetails] = useState({ name: "", phone: "", address: "", house: "", apartment: "", entrance: "", floor: "", comment: "", point: null });
   const [deliveryZone, setDeliveryZone] = useState(null);
-  const [deliveryQuote, setDeliveryQuote] = useState(null);
+  const [deliveryQuoteResult, setDeliveryQuote] = useState(null);
+  const deliveryQuote = deliveryQuoteResult?.point === deliveryDetails.point ? deliveryQuoteResult?.quote : null;
   const [deliveryQuoteError, setDeliveryQuoteError] = useState("");
   const deliveryKey = useRef(null);
   const remoteOrder = pickup || delivery;
@@ -111,8 +112,9 @@ export default function MenuPage({ pickup = false, delivery = false }) {
     const controller = new AbortController();
     setDeliveryQuote(null);
     setDeliveryQuoteError("");
-    deliveryRequest("/quote", { method: "POST", body: { point: deliveryDetails.point }, signal: controller.signal })
-      .then(quote => { if (!controller.signal.aborted) setDeliveryQuote(quote); })
+    const point = deliveryDetails.point;
+    deliveryRequest("/quote", { method: "POST", body: { point }, signal: controller.signal })
+      .then(quote => { if (!controller.signal.aborted) setDeliveryQuote({ point, quote }); })
       .catch(error => { if (!controller.signal.aborted) setDeliveryQuoteError(error.code || "error"); });
     return () => controller.abort();
   }, [delivery, deliveryDetails.point]);
@@ -265,13 +267,13 @@ export default function MenuPage({ pickup = false, delivery = false }) {
           })}</span><button className="cafe-button cafe-button-quiet" aria-label={t("Официант чакыруу")} onClick={callWaiter} disabled={calling || preview}><CafeIcon name="bell" /><span>{calling ? t("Чакырылууда…") : t("Официант")}</span></button></>}{lastOrder && !preview && <Link className="cafe-icon-button" aria-label={t("Менин заказым")} title={t("Менин заказым")} to={(delivery ? "/delivery/order/" : "/my-order/") + lastOrder}><CafeIcon name="bag" /></Link>}</div></header>{preview && <section className="cafe-preview-notice" role="status"><strong>{t("15 товар · Алдын ала көрүнүш")}</strong><p>{t("Котормолор сунуш катары көрсөтүлөт. Бул режимде заказ жөнөтүү жана официант чакыруу жабык. Калган товарлар өчүрүлгөн жок.")}</p></section>}<main className="cafe-menu-layout"><section className="cafe-menu-main"><div className="cafe-welcome"><span className="cafe-eyebrow">{t("КОШ КЕЛИҢИЗ · МЕНЮ")}</span><h1>{t("Жакшы даам.")}<br /><em>{t("Жылуу маанай.")}</em></h1><p>{t("Сүйүктүү даамыңызды тандаңыз.")}<br />{delivery ? deliveryLabel(language, "lead") : pickup ? pickupLabel(language, "lead") : t("Заказды түз эле столуңуздан бериңиз.")}</p><span className="cafe-welcome-line" /></div><div className="cafe-menu-controls"><label className="cafe-search"><CafeIcon name="search" /><input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder={t("Бүгүн эмнеден даам татасыз?")} aria-label={t("Менюдан издөө")} /></label><CategoryTabs categories={categories} activeCategory={activeCategory} onSelect={setActiveCategory} labelFor={category => localizedField(products.find(product => product.category === category), "category", language) || category} /></div>{notice && <div className="cafe-notice" role="status"><span>{t(notice)}</span><button aria-label={t("Билдирүүнү жабуу")} onClick={() => setNotice("")}><CafeIcon name="close" size={16} /></button></div>}<div className="cafe-section-title"><h2>{activeCategory ? localizedField(products.find(product => product.category === activeCategory), "category", language) || activeCategory : t("Биздин меню")}</h2>{!menuLoading && !menuError && <span>{t("{count} сунуш", {
               count: filteredProducts.length
             })}</span>}</div>{menuLoading ? <div className="cafe-menu-loading" role="status"><span className="cafe-spinner" />{t("Меню даярдалууда…")}</div> : menuError ? <div className="cafe-error-panel" role="alert"><CafeEmpty title={t("Меню ачылган жок")} detail={t(menuError)} icon="cup" /><button className="cafe-button cafe-button-primary" onClick={loadProducts}>{t("Кайра аракет кылуу")}</button></div> : filteredProducts.length ? <div className="cafe-products">{filteredProducts.map(product => <ProductCard key={(preview ? "preview-" : "menu-") + product._id} preview={preview} defaultOptions={product.previewOptions || product.menuOptions} product={product} onAdd={add} isFavorite={favorites.includes(product._id)} onToggleFavorite={toggleFavorite} />)}</div> : <CafeEmpty title={search || activeCategory ? t("Даам табылган жок") : t("Меню азырынча бош")} detail={search || activeCategory ? t("Башка сөз менен издеп же категорияны алмаштырып көрүңүз.") : t("Сураныч, официанттан меню тууралуу тактап алыңыз.")} icon="plate" />}</section><CartDrawer deliveryFields={delivery ? <DeliveryFields value={deliveryDetails} onChange={setDeliveryDetails}
-          zone={deliveryZone} quote={deliveryQuote} quoteError={deliveryQuoteError} /> : null} pickup={pickupDetails} onPickupChange={setPickupDetails} cartItems={cartItems} note={note} setNote={setNote} onIncrease={id => setCartItems(items => items.map(item => item._id === id ? {
+          zone={deliveryZone} quote={deliveryQuote} quoteError={deliveryQuoteError} subtotal={totalAmount} /> : null} pickup={pickupDetails} onPickupChange={setPickupDetails} cartItems={cartItems} note={note} setNote={setNote} onIncrease={id => setCartItems(items => items.map(item => item._id === id ? {
         ...item,
         qty: item.qty + 1
       } : item))} onDecrease={id => setCartItems(items => items.map(item => item._id === id ? {
         ...item,
         qty: item.qty - 1
-      } : item).filter(item => item.qty > 0))} onRemove={id => setCartItems(items => items.filter(item => item._id !== id))} totalAmount={totalAmount + (deliveryQuote?.deliveryFee ?? 0)} onSubmit={submit} loading={loading} orderType={orderType} setOrderType={setOrderType} paymentMethod={paymentMethod} setPaymentMethod={setPaymentMethod} onClose={closeCart} open={cartOpen} isPreview={preview} mbankProvider={mbankProvider} readOnly={false} error={t(orderError)} /></main><footer className="cafe-footer">{t("café. · Жакшы даам менен жагымдуу күн.")}</footer><div className="cafe-mobile-cart"><div><small>{count ? t("{count} товар", {
+      } : item).filter(item => item.qty > 0))} onRemove={id => setCartItems(items => items.filter(item => item._id !== id))} totalAmount={totalAmount + (deliveryQuote?.deliveryFee ?? 0)} totalPending={delivery && !deliveryQuote} onSubmit={submit} loading={loading} orderType={orderType} setOrderType={setOrderType} paymentMethod={paymentMethod} setPaymentMethod={setPaymentMethod} onClose={closeCart} open={cartOpen} isPreview={preview} mbankProvider={mbankProvider} readOnly={false} error={t(orderError)} /></main><footer className="cafe-footer">{t("café. · Жакшы даам менен жагымдуу күн.")}</footer><div className="cafe-mobile-cart"><div><small>{count ? t("{count} товар", {
             count
           }) : t("Сиздин себет")}</small><strong>{money(totalAmount)}</strong></div><button className="cafe-button cafe-button-primary" onClick={() => setCartOpen(true)} aria-expanded={cartOpen} aria-controls="customer-cart"><CafeIcon name="bag" />{t("Себетти ачуу")}{count > 0 && <span>{count}</span>}</button></div></div>;
 }

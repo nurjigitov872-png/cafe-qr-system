@@ -2,6 +2,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { deliveryLabel } from "../src/i18n/delivery.js";
+import { isGpsFresh } from "../src/utils/gpsFreshness.mjs";
+
+test("GPS freshness uses server age and monotonic elapsed time across UTC offsets and new samples", () => {
+  const observed = "2026-09-19T10:00:00.000Z";
+  const old = "2026-09-19T15:59:31.000+06:00";
+  assert.equal(isGpsFresh(old, observed, 50_000, 51_000), true);
+  assert.equal(isGpsFresh(old, observed, 50_000, 51_001), false);
+  assert.equal(isGpsFresh("2026-09-19T10:00:04.000Z", "2026-09-19T10:00:05.000Z", 51_002, 51_002), true);
+  assert.equal(isGpsFresh("2026-09-19T10:00:06.000Z", observed, 50_000, 50_000), false);
+  assert.equal(isGpsFresh(old, null, 50_000, 50_000), false);
+});
 import { paymentLabel } from "../src/i18n/payments.js";
 import { smartTelegramLabel } from "../src/i18n/smartTelegram.js";
 
