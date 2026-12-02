@@ -263,6 +263,8 @@ router.post("/courier/login", handle(async (req, res) => {
 
 router.get("/courier/orders", courierOnly, handle(async (req, res) => {
   const match = { channel: "delivery", courierId: req.courier._id };
+  if (req.query.view === "history") return courierHistory(req, res, match);
+  if (req.query.view === "dashboard") return courierDashboard(req, res, match);
   const [orders, delivered, cancelled] = await Promise.all([
     Order.find(match).select("+deliveryContact").sort({ deliveryActive: -1, updatedAt: -1 }).limit(100),
     Order.countDocuments({ ...match, deliveryState: "delivered" }),
@@ -276,6 +278,70 @@ router.get("/courier/orders", courierOnly, handle(async (req, res) => {
     })),
   });
 }));
+
+function bishkekDayStart() {
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bishkek", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  return new Date(day + "T00:00:00+06:00");
+}
+
+const dayMs = 86400000;
+const completedAt = { $ifNull: ["$deliveredAt", "$updatedAt"] };
+
+async function courierDashboard(req, res, match) {
+  const gpsEnabled = service.gpsEnabled();
+  const today = bishkekDayStart();
+  const [orders, delivered, cancelled, todayDelivered, config] = await Promise.all([
+    Order.find({ ...match, deliveryActive: true }).select("+deliveryContact +deliveryGps"),
+    Order.countDocuments({ ...match, deliveryState: "delivered" }),
+    Order.countDocuments({ ...match, deliveryState: "cancelled" }),
+    Order.countDocuments({ ...match, deliveryState: "delivered",
+      $expr: { $and: [{ $gte: [completedAt, today] }, { $lt: [completedAt, new Date(+today + dayMs)] }] },
+    }),
+    gpsEnabled ? service.settings() : null,
+  ]);
+  res.json({
+    name: req.courier.name, active: true, gpsEnabled,
+    activeCount: orders.length, delivered, cancelled, todayDelivered,
+    orders: orders.map(order => {
+      const contact = order.deliveryContact ? service.decodeContact(order.deliveryContact) : null;
+      return {
+        ...dashboardOrder(order),
+        ...(contact && { contact: {
+          name: contact.name, phone: contact.phone, address: contact.address, house: contact.house,
+          apartment: contact.apartment, entrance: contact.entrance, comment: contact.comment,
+        } }),
+        tracking: gpsEnabled ? service.tracking(order, config) : undefined,
+      };
+    }),
+  });
+}
+
+async function courierHistory(req, res, mine) {
+  const page = Number(req.query.page ?? 0);
+  const days = Number(req.query.days ?? 7);
+  const { state, search } = req.query;
+  if (!Number.isSafeInteger(page) || page < 0 || page > 10000 || ![1, 7, 30].includes(days) ||
+      (state && !["delivered", "cancelled"].includes(state))) throw new BookingError(400, "invalid");
+  const today = +bishkekDayStart();
+  const conditions = [
+    { $gte: [completedAt, new Date(today - (days - 1) * dayMs)] },
+    { $lt: [completedAt, new Date(today + dayMs)] },
+  ];
+  if (typeof search === "string" && search.trim()) {
+    const term = search.trim().replace(/^[#№]/, "");
+    conditions.push(/^[a-f0-9]{1,24}$/i.test(term)
+      ? { $regexMatch: { input: { $toString: "$_id" }, regex: term.toLowerCase() } } : { $eq: [1, 0] });
+  }
+  const orders = await Order.find({
+    ...mine, deliveryState: state || { $in: ["delivered", "cancelled"] }, $expr: { $and: conditions },
+  }).sort({ updatedAt: -1, _id: -1 }).skip(page * 20).limit(21);
+  res.json({
+    orders: orders.slice(0, 20).map(order => ({
+      ...dashboardOrder(order), completedAt: order.deliveredAt ?? order.updatedAt,
+    })),
+    next: orders.length > 20,
+  });
+}
 
 router.patch("/courier/orders/:id/state", courierOnly, handle(async (req, res) => {
   const code = typeof req.body?.code === "string" ? req.body.code.trim().toUpperCase() : undefined;

@@ -235,6 +235,7 @@ async function advance(id, courierId, next, code) {
     if (failed?.deliveryCodeAttempts >= 5 || (!failed && await Order.exists({
       ...base, deliveryCodeAttempts: { $gte: 5 }, deliveryCodeAttemptUntil: { $gt: now },
     }))) throw new BookingError(429, "code_locked");
+    if (failed) throw new BookingError(409, "invalid_code");
   }
   throw new BookingError(409, "conflict");
 }

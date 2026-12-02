@@ -1,110 +1,192 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { CafeFrame } from "../components/CustomerUI";
+import { Bike, ClipboardList, History, House, LocateFixed, LogOut, Moon, PackageCheck, PackageX, Sun, UserRound } from "lucide-react";
 import { deliveryGpsEnabled } from "../config/delivery";
-import { deliveryLabel } from "../i18n/delivery";
-import { reservationLabel } from "../i18n/reservations";
+import { LANGUAGES } from "../i18n/customer";
+import { courierLabel } from "../i18n/courier";
+import { dashboardLabel } from "../i18n/dashboard";
+import { paymentLabel } from "../i18n/payments";
 import useCustomerPreferences from "../i18n/useCustomerPreferences";
 import { deliveryRequest } from "../services/delivery";
+import CourierHistory from "./CourierHistory";
+import CourierOrderCard from "./CourierOrderCard";
+import CourierTracking from "./CourierTracking";
+import useCourierGps from "./useCourierGps";
 import useDeliveryData from "./useDeliveryData";
+import "./courierDashboard.css";
 
-const next = { assigned: ["accepted", "accept"], accepted: ["picked_up", "pickup"], picked_up: ["en_route", "travel"], en_route: ["delivered", "complete"] };
+const sessionKey = "cafe_courier_token";
+const themeKey = "cafe_courier_theme";
+const navigation = [["home", House], ["orders", ClipboardList], ["gps", LocateFixed], ["history", History], ["profile", UserRound]];
+
+function sessionToken() {
+  try { return sessionStorage.getItem(sessionKey) || ""; } catch { return ""; }
+}
+
+function savedTheme() {
+  try { return localStorage.getItem(themeKey) === "light" ? "light" : "dark"; } catch { return "dark"; }
+}
+
+function CourierMetrics({ data, t }) {
+  return <div className="courier-metrics">
+    {[
+      ["active", data.activeCount, ClipboardList, "warning"],
+      ["todayDelivered", data.todayDelivered, Bike, "blue"],
+      ["delivered", data.delivered, PackageCheck, "positive"],
+      ["cancelled", data.cancelled, PackageX, "danger"],
+    ].map(([label, value, Icon, tone]) => <article key={label} className="courier-panel courier-metric" data-tone={tone}>
+      <span className="courier-icon"><Icon size={20} aria-hidden="true" /></span><h2>{t(label)}</h2><strong>{value}</strong>
+    </article>)}
+  </div>;
+}
 
 export default function CourierPage() {
-  const { language } = useCustomerPreferences();
-  const t = key => deliveryLabel(language, key);
-  const [token, setToken] = useState(() => sessionStorage.getItem("cafe_courier_token") || "");
+  const { language, money, setLanguage } = useCustomerPreferences();
+  const t = key => courierLabel(language, key);
+  const d = key => dashboardLabel(language, key);
+  const p = key => paymentLabel(language, key);
+  const [token, setToken] = useState(sessionToken);
+  const [theme, setTheme] = useState(savedTheme);
+  const [tab, setTab] = useState("home");
   const [error, setError] = useState("");
+  const [actionError, setActionError] = useState(null);
   const [busy, setBusy] = useState(false);
   const [sharing, setSharing] = useState(null);
-  const [gpsError, setGpsError] = useState(false);
-  const [code, setCode] = useState("");
-  const loader = useCallback(() => deliveryRequest("/courier/orders", { token }), [token]);
+  const loader = useCallback(() => deliveryRequest("/courier/orders?view=dashboard", { token }), [token]);
   const { data, error: loadError, load } = useDeliveryData(loader, Boolean(token));
-  const active = data?.orders.find(order => next[order.deliveryState]);
-  const shareId = deliveryGpsEnabled && data?.gpsEnabled && active?.deliveryState === "en_route" && sharing === active._id ? sharing : null;
+  const active = data?.orders ?? [];
+  const enRoute = active.find(order => order.deliveryState === "en_route");
+  const gpsEnabled = deliveryGpsEnabled && data?.gpsEnabled;
+  const shareId = gpsEnabled && enRoute && sharing === enRoute._id ? sharing : null;
 
-  const logout = () => {
-    setToken(""); setSharing(null); setCode("");
-    sessionStorage.removeItem("cafe_courier_token");
-  };
-
+  const logout = useCallback((reason = "") => {
+    setToken("");
+    setSharing(null);
+    setActionError(null);
+    setTab("home");
+    setError(reason);
+    try { sessionStorage.removeItem(sessionKey); } catch { /* Session remains in memory. */ }
+  }, []);
+  const sessionEnded = useCallback(() => logout("sessionEnded"), [logout]);
+  const gpsError = useCourierGps(shareId, token, load, sessionEnded);
   useEffect(() => {
-    if (!shareId) return;
-    if (!navigator.geolocation) { setGpsError(true); return; }
-    let lastSent = 0;
-    const controller = new AbortController();
-    const watch = navigator.geolocation.watchPosition(({ coords }) => {
-      if (Date.now() - lastSent < 5000 || document.visibilityState === "hidden") return;
-      lastSent = Date.now();
-      deliveryRequest("/courier/orders/" + shareId + "/gps", {
-        method: "PATCH", token, signal: controller.signal, body: { lat: coords.latitude, lng: coords.longitude },
-      }).then(() => setGpsError(false)).catch(reason => {
-        if (!controller.signal.aborted) setGpsError(![409, 429].includes(reason.status));
-      });
-    }, () => setGpsError(true), { enableHighAccuracy: true, maximumAge: 4000, timeout: 15000 });
-    return () => { controller.abort(); navigator.geolocation.clearWatch(watch); };
-  }, [shareId, token]);
+    if ([401, 403].includes(loadError?.status)) sessionEnded();
+  }, [loadError, sessionEnded]);
+  useEffect(() => {
+    if (data && sharing && (!gpsEnabled || sharing !== enRoute?._id)) setSharing(null);
+  }, [data, sharing, gpsEnabled, enRoute?._id]);
 
-  const login = async event => {
+  function changeTheme() {
+    const value = theme === "dark" ? "light" : "dark";
+    setTheme(value);
+    try { localStorage.setItem(themeKey, value); } catch { /* Theme remains in memory. */ }
+  }
+
+  async function login(event) {
     event.preventDefault();
     if (busy) return;
-    setBusy(true); setError("");
+    setBusy(true);
+    setError("");
     const fields = new FormData(event.currentTarget);
-    const body = { username: fields.get("username"), password: fields.get("password") };
     try {
-      const result = await deliveryRequest("/courier/login", { method: "POST", body });
-      sessionStorage.setItem("cafe_courier_token", result.token);
+      const result = await deliveryRequest("/courier/login", {
+        method: "POST", body: { username: fields.get("username"), password: fields.get("password") },
+      });
+      try { sessionStorage.setItem(sessionKey, result.token); } catch { /* Token remains in memory. */ }
       setToken(result.token);
-    } catch (reason) { setError(reason.status === 429 ? "lock" : "error"); }
-    finally { setBusy(false); }
-  };
+    } catch (reason) {
+      setError(reason.status === 429 ? "lock" : reason.status === 401 ? "signInError" : "error");
+    } finally { setBusy(false); }
+  }
 
-  const change = async () => {
-    if (!active || busy) return;
-    setBusy(true); setError("");
-    const [state] = next[active.deliveryState];
+  async function change(order, state, code) {
+    if (busy) return;
+    setBusy(true);
+    setActionError(null);
     try {
-      await deliveryRequest("/courier/orders/" + active._id + "/state", { method: "PATCH", token, body: { state, code } });
-      if (state === "delivered") { setSharing(null); setCode(""); }
+      await deliveryRequest("/courier/orders/" + order._id + "/state", {
+        method: "PATCH", token, body: { state, ...(code && { code }) },
+      });
+      if (state === "delivered") setSharing(null);
       await load();
-    } catch (reason) { setError(reason.status === 429 ? "lock" : "error"); }
-    finally { setBusy(false); }
-  };
+    } catch (reason) {
+      if ([401, 403].includes(reason.status)) sessionEnded();
+      else {
+        const key = ["invalid_code", "code_locked"].includes(reason.code) ? reason.code : "error";
+        setActionError({ id: order._id, key });
+        if (reason.status === 409 && key === "error") await load();
+      }
+    } finally { setBusy(false); }
+  }
 
-  return <CafeFrame menuPath="/delivery"><section className="cafe-result-card">
-    <h1>{t("courier")}</h1>
-    {(error || loadError) && <p className="cafe-alert" role="alert">{t(error || "error")}</p>}
-    {!token ? <form onSubmit={login}>
-      <label className="cafe-option pickup-contact-field">{t("username")}<input name="username" autoComplete="username" required /></label>
-      <label className="cafe-option pickup-contact-field">{t("password")}<input name="password" type="password" autoComplete="current-password" required /></label>
-      <button className="cafe-button cafe-button-primary" disabled={busy}>{t("signIn")}</button>
-    </form> : <>
-      <p>{data?.name}</p>
-      <button className="cafe-button cafe-button-outline" onClick={logout}>{t("signOut")}</button>
-      <h2>{t("active")}</h2>
-      {active && <section>
-        {active.deliveryDemo && <p>DEMO</p>}
-        <p>№{active._id.slice(-6)} · {t(active.deliveryState)}</p>
-        {active.contact && <address>
-          <p>{active.contact.name} · <a href={"tel:" + active.contact.phone}>{active.contact.phone}</a></p>
-          <p>{active.contact.address}, {active.contact.house}{active.contact.apartment && " · " + active.contact.apartment}{active.contact.entrance && " · " + active.contact.entrance}</p>
-          {active.contact.comment && <p>{t("comment")} · {active.contact.comment}</p>}
-        </address>}
-        {active.deliveryState === "accepted" && active.status !== "ready" && <p>{reservationLabel(language, "pending")}</p>}
-        {active.deliveryState === "en_route" && <>
-          {deliveryGpsEnabled && data.gpsEnabled && <>
-            <button type="button" className="cafe-button cafe-button-outline" onClick={() => { setSharing(shareId ? null : active._id); setGpsError(false); }}>{t(shareId ? "stop" : "share")}</button>
-            <p>{t("background")}</p>
-            {gpsError && <p role="alert">{t("locationError")}</p>}
-          </>}
-          <label className="cafe-option pickup-contact-field">{t("code")}<input value={code} maxLength={12} onChange={event => setCode(event.target.value)} /></label>
+  const navigate = value => {
+    setTab(value);
+    window.scrollTo({ top: 0 });
+  };
+  const presence = data ? (!data.active ? "disabled" : data.activeCount ? "busy" : "free") : null;
+  const presenceTone = presence === "busy" ? "warning" : presence === "free" ? "positive" : "neutral";
+  const themeButton = <button type="button" className="courier-button" onClick={changeTheme} aria-label={t("theme") + " · " + t(theme === "dark" ? "light" : "dark")}>
+    {theme === "dark" ? <Sun size={18} aria-hidden="true" /> : <Moon size={18} aria-hidden="true" />}
+    {t(theme === "dark" ? "light" : "dark")}
+  </button>;
+  const languageField = <label>{t("language")}<select value={language} onChange={event => setLanguage(event.target.value)}>
+    {LANGUAGES.map(option => <option key={option.code} value={option.code}>{option.label ?? option.code.toUpperCase()}</option>)}
+  </select></label>;
+
+  return <div className="courier-shell" data-theme={theme}>
+    <header className="courier-header">
+      <div className="courier-frame courier-row">
+        <div className="courier-brand"><span className="courier-icon"><Bike size={23} aria-hidden="true" /></span><div><strong>SMART CAFÉ</strong><small>SMART COURIER</small></div></div>
+        {themeButton}
+      </div>
+    </header>
+    <main className="courier-frame courier-main">
+      {!token ? <section className="courier-panel courier-login">
+        <h1>{t("courier")}</h1>
+        {error && <p className="courier-alert" role="alert">{t(error)}</p>}
+        <form onSubmit={login}>
+          <label>{t("username")}<input name="username" autoComplete="username" required maxLength={40} /></label>
+          <label>{t("password")}<input name="password" type="password" autoComplete="current-password" required /></label>
+          <button className="courier-button courier-button--primary" disabled={busy}>{t("signIn")}</button>
+        </form>
+        {languageField}
+      </section> : <>
+        <h1>{tab === "gps" ? "GPS" : t(tab)}</h1>
+        {loadError && <div className="courier-row courier-alert" role="alert">{t("error")}
+          <button className="courier-button" onClick={load}>{d("refresh")}</button>
+        </div>}
+        {!data && !loadError && tab !== "history" && <div className="courier-metrics" role="status" aria-label={t("loading")}>
+          {[0, 1, 2, 3].map(item => <div className="courier-skeleton" key={item} />)}
+        </div>}
+        {tab === "home" && data && <>
+          <section className="courier-panel courier-hero">
+            <div className="courier-row">
+              <div className="courier-profile"><span className="courier-icon"><UserRound size={25} aria-hidden="true" /></span><div><small>{t("courier")}</small><h2>{data.name}</h2></div></div>
+              <span className="courier-badge" data-tone={presenceTone}>{t(presence)}</span>
+            </div>
+          </section>
+          <CourierMetrics data={data} t={t} />
+          <button className="courier-button courier-button--primary courier-start" onClick={() => navigate("orders")}><ClipboardList size={18} aria-hidden="true" />{t("active")}</button>
         </>}
-        <button className="cafe-button cafe-button-primary" disabled={busy || (active.deliveryState === "accepted" && active.status !== "ready") ||
-          (active.deliveryState === "en_route" && code.trim().length !== 12)} onClick={change}>{t(next[active.deliveryState][1])}</button>
-      </section>}
-      <h2>{t("history")}</h2>
-      {data && <p>{t("delivered")} · {data.delivered} / {t("cancelled")} · {data.cancelled}</p>}
-      {data?.orders.filter(order => !next[order.deliveryState]).map(order => <p key={order._id}>№{order._id.slice(-6)} · {t(order.deliveryState)}</p>)}
-    </>}
-  </section></CafeFrame>;
+        {tab === "orders" && data && (active.length ? active.map(order => <CourierOrderCard key={order._id} order={order}
+          money={money} p={p} t={t} busy={busy} error={actionError?.id === order._id ? actionError.key : null} onChange={change} />)
+          : <section className="courier-panel"><p>{t("noActive")}</p></section>)}
+        {tab === "gps" && data && <CourierTracking enabled={gpsEnabled} order={enRoute ?? active[0]} sharing={Boolean(shareId)}
+          setSharing={setSharing} error={gpsError} language={language} t={t} />}
+        {tab === "history" && <CourierHistory token={token} onSessionEnd={sessionEnded} language={language} money={money} t={t} d={d} p={p} />}
+        {tab === "profile" && <section className="courier-panel courier-profile-panel">
+          {data && <div className="courier-row">
+            <div className="courier-profile"><span className="courier-icon"><UserRound size={25} aria-hidden="true" /></span><h2>{data.name}</h2></div>
+            <span className="courier-badge" data-tone={presenceTone}>{t(presence)}</span>
+          </div>}
+          {languageField}
+          <button className="courier-button" disabled={busy} onClick={() => logout()}><LogOut size={18} aria-hidden="true" />{t("signOut")}</button>
+        </section>}
+      </>}
+    </main>
+    {token && <nav className="courier-nav" aria-label="SMART COURIER"><div className="courier-frame">
+      {navigation.map(([key, Icon]) => <button key={key} type="button" aria-current={tab === key ? "page" : undefined} onClick={() => navigate(key)}>
+        <Icon size={20} aria-hidden="true" /><span>{key === "gps" ? "GPS" : t(key)}</span>
+      </button>)}
+    </div></nav>}
+  </div>;
 }

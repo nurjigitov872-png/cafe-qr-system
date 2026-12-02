@@ -332,6 +332,15 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
     assert.deepEqual(identity(delivery.orderToken).audiences, ["order:" + deliveryId]);
     const trackingResult = await (await call("/delivery/orders/" + deliveryId, "GET", null, delivery.orderToken)).json();
     assert.equal(trackingResult.tracking.lat, zone.center.lat);
+    const courierDashboardPath = runnerPath + "?view=dashboard";
+    const dashboard = await (await call(courierDashboardPath, "GET", null, assignedCourier)).json();
+    assert.equal(dashboard.activeCount, 1);
+    assert.equal(dashboard.orders[0]._id, deliveryId);
+    assert.equal(dashboard.orders[0].tracking.lat, zone.center.lat);
+    assert.equal(dashboard.orders[0].contact.point, undefined);
+    assert.equal(dashboard.orders[0].deliveryCode, undefined);
+    assert.equal((await (await call(courierDashboardPath, "GET", null, otherCourier)).json()).orders.length, 0);
+    assert.equal((await call(courierDashboardPath, "GET", null, delivery.orderToken)).status, 403);
     const liveDashboard = await (await call(logisticsPath, "GET", null, stagingAdmin)).json();
     const liveDelivery = liveDashboard.live.find(row => row._id === deliveryId);
     assert.equal(liveDelivery.tracking.lat, zone.center.lat);
@@ -351,6 +360,9 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
     const rejectedCodes = await Promise.all(Array.from({ length: 5 }, () =>
       call(statusPath, "PATCH", { state: "delivered", code: wrong }, assignedCourier)));
     assert.deepEqual(rejectedCodes.map(response => response.status).sort(), [409, 409, 409, 409, 429]);
+    for (const response of rejectedCodes.filter(response => response.status === 409)) {
+      assert.equal((await response.json()).code, "invalid_code");
+    }
     assert.equal((await call(statusPath, "PATCH", { state: "delivered", code: trackingResult.deliveryCode }, assignedCourier)).status, 429);
     await Order.updateOne({ _id: deliveryId }, { deliveryCodeAttemptUntil: new Date(0) });
     const delivered = await Promise.all(Array.from({ length: 2 }, () =>
@@ -363,6 +375,17 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
     const history = await (await call(runnerPath, "GET", null, assignedCourier)).json();
     assert.equal(history.delivered, 1);
     assert.equal(history.orders[0].contact, undefined);
+    const deliveriesToday = await (await call(courierDashboardPath, "GET", null, assignedCourier)).json();
+    assert.equal(deliveriesToday.todayDelivered, 1);
+    assert.equal(deliveriesToday.activeCount, 0);
+    const historyPath = runnerPath + "?view=history&days=1&state=delivered&search=" + deliveryId.slice(-8);
+    const personalHistory = await (await call(historyPath, "GET", null, assignedCourier)).json();
+    assert.deepEqual(personalHistory.orders.map(order => order._id), [deliveryId]);
+    assert.equal(personalHistory.orders[0].contact, undefined);
+    assert.equal(personalHistory.orders[0].tracking, undefined);
+    assert.equal(personalHistory.orders[0].deliveryCode, undefined);
+    assert.deepEqual((await (await call(historyPath, "GET", null, otherCourier)).json()).orders, []);
+    assert.equal((await call(runnerPath + "?view=history&days=90", "GET", null, assignedCourier)).status, 400);
     const cancelledId = waiting.order._id;
     assert.equal((await call("/delivery/admin/orders/" + cancelledId + "/assign", "PATCH",
       { courierId: profiles[firstIndex]._id, revision: 0 }, stagingAdmin)).status, 200);
@@ -459,12 +482,27 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
       assert.equal((await newlyCreated[3].json()).order._id, receipts[0].order._id);
       assert.ok(receipts.every(receipt => receipt.order.payment === undefined && receipt.order.paymentStatus === "pending"));
       const [qr, pickupPayment, deliveryPayment] = receipts;
+      const availableCourier = profiles[winnerIndex];
+      assert.equal((await call(couriersPath + "/" + availableCourier._id + "/activate", "POST", null, stagingAdmin)).status, 204);
+      const availableLogin = await call(loginPath, "POST", { username: availableCourier.username, password });
+      assert.equal(availableLogin.status, 200);
+      const availableToken = (await availableLogin.json()).token;
       const assignUnpaid = "/delivery/admin/orders/" + deliveryPayment.order._id + "/assign";
       const target = { courierId: profiles[winnerIndex]._id, revision: 0 };
       assert.equal((await call(assignUnpaid, "PATCH", target, stagingAdmin)).status, 409);
       const pendingDelivery = await Order.findById(deliveryPayment.order._id);
       assert.equal(pendingDelivery.deliveryState, "unassigned");
       assert.equal(pendingDelivery.deliveryRevision, 0);
+      // An order already assigned before the safeguard must still pass the payment check on transition.
+      await Order.updateOne({ _id: pendingDelivery._id }, { $set: {
+        courierId: profiles[winnerIndex]._id, deliveryState: "assigned", deliveryActive: true,
+      } });
+      const advanceUnpaid = runnerPath + "/" + pendingDelivery._id + "/state";
+      assert.equal((await call(advanceUnpaid, "PATCH", { state: "accepted" }, availableToken)).status, 409);
+      assert.equal((await Order.findById(pendingDelivery._id)).deliveryState, "assigned");
+      await Order.updateOne({ _id: pendingDelivery._id }, {
+        $set: { deliveryState: "unassigned", deliveryActive: false }, $unset: { courierId: 1 },
+      });
       const retryQr = await call("/orders", "POST", qrInput, null, qrKey);
       assert.equal(retryQr.status, 200);
       assert.equal((await retryQr.json()).order._id, qr.order._id);
