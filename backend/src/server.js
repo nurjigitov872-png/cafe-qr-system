@@ -72,6 +72,14 @@ function startServer(config) {
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
 
+  const customerConfig = config.appEnv === "staging" && process.env.CUSTOMER_TELEGRAM_ENABLED === "true"
+    ? require("./config/customerTelegram").customerTelegramConfig(process.env, allowedOrigins) : null;
+  const customerTelegram = customerConfig ? require("./utils/customerTelegram").createCustomerTelegram(customerConfig) : null;
+  if (customerTelegram) {
+    app.use("/api/customer-telegram", (req, res, next) => app.get("customerTelegram") ? next() : res.sendStatus(503), customerTelegram.router);
+    app.post(["/api/orders", "/api/checkout/pickup", "/api/delivery/orders"], customerTelegram.identity);
+  }
+
   const io = new Server(server, {
     cors: {
       origin: allowedOrigins,
@@ -155,6 +163,15 @@ function startServer(config) {
       if (smartTelegram?.enabled()) {
         try { await smartTelegram.start(); }
         catch { console.warn("[Smart Telegram] Could not start queue worker."); }
+      }
+
+      if (customerTelegram) {
+        try {
+          await customerTelegram.start();
+          app.set("customerTelegram", customerTelegram);
+        } catch {
+          console.warn("Customer Telegram unavailable. Check MongoDB indexes.");
+        }
       }
 
       server.listen(PORT, config.host, () => {

@@ -5,7 +5,7 @@ import { pickupLabel } from "../src/i18n/pickup.js";
 
 test("Pickup retries use the same idempotency header and avoid browser caching", async () => {
   const source = fs.readFileSync(new URL("../src/services/pickup.js", import.meta.url), "utf8")
-    .replace('import { API } from "../config/connections.js";', 'const API = "https://staging.invalid/api";')
+    .replace('import { telegramCustomerHeaders } from "./customerTelegram";', 'const telegramCustomerHeaders = async () => ({});').replace('import { API } from "../config/connections.js";', 'const API = "https://staging.invalid/api";')
     .replace('import { authHeaders } from "./api.js";', 'const authHeaders = () => ({});');
   const api = await import("data:text/javascript;base64," + Buffer.from(source).toString("base64"));
   const calls = [];

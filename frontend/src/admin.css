@@ -2144,3 +2144,10 @@
 .pos-translation-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:18px; }
 .pos-translation-approval { display:flex; align-items:flex-start; gap:9px; color:#d0dccc; font-size:12px; margin-top:15px; }
 .pos-admin .pos-translation-approval input { width:18px; height:18px; min-height:0; flex-shrink:0; accent-color:var(--pos-green); }
+
+.admin-telegram-form { display: grid; gap: 12px; max-width: 640px; }
+.admin-telegram-form label { display: grid; gap: 4px; }
+.admin-telegram-form :is(input, textarea, select) { width: 100%; padding: 8px; font: inherit; }
+.admin-telegram-preview { max-width: 640px; margin: 12px 0; padding: 16px; border: 1px solid currentColor; border-radius: 12px; overflow-wrap: anywhere; }
+.admin-telegram-preview img { display: block; max-width: 100%; max-height: 220px; margin-bottom: 8px; }
+.admin-telegram-preview p { white-space: pre-wrap; }

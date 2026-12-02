@@ -62,7 +62,7 @@ function pickupOrderView(order, includeReadyCode = false) {
   return view;
 }
 
-async function createPickup(body, requestKey, now = Date.now(), orderHours) {
+async function createPickup(body, requestKey, now = Date.now(), orderHours, telegramCustomerId) {
   const input = checkoutInput(body, requestKey);
   const pickupRequestKey = digest("pickup-request", requestKey.toLowerCase());
   const fingerprintFor = value => digest("pickup-payload", JSON.stringify(value, (_, value) =>
@@ -75,9 +75,9 @@ async function createPickup(body, requestKey, now = Date.now(), orderHours) {
   const legacyFingerprint = typeof body?.day === "string" && typeof body?.time === "string"
     ? fingerprintFor({ ...fingerprintInput, day: body.day, time: body.time }) : null;
   async function replay() {
-    const existing = await Order.findOne({ pickupRequestKey }).select("+pickupFingerprint");
+    const existing = await Order.findOne({ pickupRequestKey }).select("+pickupFingerprint +telegramCustomerId");
     if (!existing) return null;
-    if (![fingerprint, legacyFingerprint].includes(existing.pickupFingerprint)) throw new BookingError(409, "idempotency_conflict");
+    if (existing.telegramCustomerId !== telegramCustomerId || ![fingerprint, legacyFingerprint].includes(existing.pickupFingerprint)) throw new BookingError(409, "idempotency_conflict");
     return { order: existing, created: false };
   }
   const existing = await replay();
@@ -89,6 +89,7 @@ async function createPickup(body, requestKey, now = Date.now(), orderHours) {
     try {
       const pickupCode = crypto.randomBytes(5).toString("hex").toUpperCase();
       const order = await Order.create({
+        telegramCustomerId,
         ...priced, orderType: "takeaway", channel: "pickup", comment: input.comment,
         paymentMethod: provider && provider !== "cash" ? "online" : "cash", paymentStatus: "pending", status: "pending",
         ...await payments.checkout(priced.totalAmount, provider),

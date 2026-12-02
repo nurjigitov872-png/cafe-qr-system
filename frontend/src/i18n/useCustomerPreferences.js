@@ -1,9 +1,14 @@
+import { loadTelegram, telegramLaunch } from "../services/customerTelegram";
 import { useSyncExternalStore } from "react";
 import { LANGUAGES, translate, localizedField } from "./customer";
 const languageKey = "cafe_language", themeKey = "cafe_theme";
 const read = key => { try { return localStorage.getItem(key); } catch { return null; } };
 const validLanguage = value => LANGUAGES.some(language => language.code === value);
-const systemTheme = () => typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+const systemTheme = () => {
+  if (typeof window === "undefined") return "light";
+  if (telegramLaunch() && window.Telegram?.WebApp?.colorScheme) return window.Telegram.WebApp.colorScheme;
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+};
 let snapshot = { language: validLanguage(read(languageKey)) ? read(languageKey) : "ky", theme: ["light", "dark"].includes(read(themeKey)) ? read(themeKey) : systemTheme() };
 const listeners = new Set();
 const emit = () => listeners.forEach(listener => listener());
@@ -12,6 +17,17 @@ const persist = (key,value) => { try { localStorage.setItem(key,value); } catch 
 if (typeof window !== "undefined") {
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
     if (!read(themeKey)) { snapshot = { ...snapshot, theme: systemTheme() }; emit(); }
+  });
+  void loadTelegram().then(app => {
+    if (!app || !telegramLaunch()) return;
+    const apply = () => {
+      if (!read(themeKey)) {
+        snapshot = { ...snapshot, theme: app.colorScheme === "dark" ? "dark" : "light" };
+        emit();
+      }
+    };
+    apply();
+    app.onEvent("themeChanged", apply);
   });
   window.addEventListener("storage", event => {
     if (![languageKey,themeKey,null].includes(event.key)) return;

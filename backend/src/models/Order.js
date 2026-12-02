@@ -28,7 +28,8 @@ const orderItemSchema = new mongoose.Schema(
 
 const orderSchema = new mongoose.Schema(
   {
-    tableNumber: { type: Number, required() { return !["pickup", "delivery"].includes(this.channel); }, default() { return ["pickup", "delivery"].includes(this.channel) ? undefined : 1; } },
+    telegramCustomerId: { type: String, index: true, select: false },
+    tableNumber: { type: Number, required() { return !["pickup", "delivery"].includes(this.channel); } },
     channel: { type: String, enum: ["pickup", "delivery"] },
     courierId: { type: mongoose.Schema.Types.ObjectId, ref: "Courier" },
     deliveryState: String,
@@ -93,6 +94,7 @@ const orderSchema = new mongoose.Schema(
       transform(_doc, result) {
         if (providers[result.payment?.provider]?.demo) result.paymentDemo = true;
         if (result.payment?.provider === "mbank_manual") result.paymentManual = true;
+        delete result.telegramCustomerId;
         delete result.payment;
         delete result.qrPaymentRequest;
         delete result.qrPaymentFingerprint;

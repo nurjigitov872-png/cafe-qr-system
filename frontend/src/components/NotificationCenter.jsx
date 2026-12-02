@@ -1,3 +1,4 @@
+import { getCustomerOrderValue } from "../services/telegramOrderStorage";
 import React,{useEffect,useRef,useState} from "react";
 import {useLocation} from "react-router-dom";
 import { deliveryEnabled } from "../config/delivery";
@@ -14,7 +15,7 @@ export default function NotificationCenter(){
  const admin=location.pathname.startsWith("/admin/")&&location.pathname!=="/admin/login";
  const deliveryOrder = deliveryEnabled && /^\/delivery\/order\/([a-f0-9]{24})$/i.exec(location.pathname)?.[1];
  const orderId=deliveryOrder || /^\/my-order\/([a-f0-9]{24})$/i.exec(location.pathname)?.[1]||(location.pathname==="/payment-success"?new URLSearchParams(location.search).get("orderId"):null);
- const token=localStorage.getItem(admin?"admin_token":"order_token_"+orderId);
+ const token=admin ? localStorage.getItem("admin_token") : getCustomerOrderValue("order_token_" + orderId);
  const {language:customerLanguage,theme}=useCustomerPreferences();
  const language=admin?"ky":customerLanguage,words=notificationWords(language);
  const [items,setItems]=useState([]),[open,setOpen]=useState(false),[toast,setToast]=useState(null),[status,setStatus]=useState("connecting"),[message,setMessage]=useState(""),[config,setConfig]=useState(null),[sound,setSound]=useState(false),[busy,setBusy]=useState(false),[push,setPush]=useState(false);

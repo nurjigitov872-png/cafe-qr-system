@@ -196,3 +196,38 @@
 .cafe-preview-notice p { font-size:12px; color:var(--cafe-muted); margin-top:5px; }
 .cafe-preview-variant { font-size:12px; color:var(--cafe-green); margin-top:8px; }
 @media(max-width:1440px) { .cafe-preview-notice { margin-left:20px; margin-right:20px; } }
+
+.telegram-mini-app {
+  --mini-top: calc(max(env(safe-area-inset-top, 0px), var(--tg-safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px));
+  --mini-right: calc(max(env(safe-area-inset-right, 0px), var(--tg-safe-area-inset-right, 0px)) + var(--tg-content-safe-area-inset-right, 0px));
+  --mini-bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px)) + var(--tg-content-safe-area-inset-bottom, 0px));
+  --mini-left: calc(max(env(safe-area-inset-left, 0px), var(--tg-safe-area-inset-left, 0px)) + var(--tg-content-safe-area-inset-left, 0px));
+}
+.telegram-mini-app .cafe-customer {
+  padding: var(--mini-top) var(--mini-right) var(--mini-bottom) var(--mini-left);
+  min-height: var(--tg-viewport-stable-height, 100dvh);
+}
+.telegram-mini-app .cafe-header { flex-wrap: wrap; }
+.telegram-mini-app .cafe-header-actions { flex-wrap: wrap; }
+@media (max-width: 1000px) {
+  .telegram-mini-app .cafe-cart.is-open,
+  .telegram-mini-app .cafe-mobile-cart {
+    left: var(--mini-left);
+    right: var(--mini-right);
+    padding-bottom: calc(16px + var(--mini-bottom));
+  }
+  .telegram-mini-app .cafe-cart.is-open {
+    max-height: calc(var(--tg-viewport-stable-height, 100dvh) - var(--mini-top) - 24px);
+  }
+}
+@media (min-width: 1001px) {
+  .cafe-menu-layout.cafe-menu-browse { grid-template-columns: minmax(0, 1fr); }
+}
+.cafe-telegram-content { max-width: 760px; margin: auto; padding: 24px 20px; }
+.cafe-telegram-card {
+  margin: 12px 0; padding: 16px; overflow-wrap: anywhere;
+  border: 1px solid var(--cafe-border); border-radius: 16px; background: var(--cafe-panel);
+}
+.cafe-telegram-card img { display: block; width: 100%; max-height: 300px; object-fit: cover; border-radius: 10px; }
+.cafe-telegram-card p { white-space: pre-wrap; }
+.cafe-telegram-card time { display: block; margin-bottom: 8px; color: var(--cafe-muted); }

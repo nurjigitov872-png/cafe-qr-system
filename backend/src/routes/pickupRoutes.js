@@ -33,6 +33,7 @@ function handle(action) {
 async function publish(req, kind, order, view) {
   const io = req.app.get("io");
   io?.to(["admin", "kitchen"]).emit(kind === "order.new" ? "order:new" : "order:updated", view);
+  await req.app.get("customerTelegram")?.publish(kind, order);
   void telegram.publish(kind, order);
   await req.app.get("notifications")?.publish(kind, view);
 }
@@ -41,7 +42,7 @@ router.get("/times", handle(async (req, res) => res.json({ times: pickupTimes(re
 
 router.post("/", handle(async (req, res) => {
   const { order, created } = await createPickup(
-    req.body, req.get("Idempotency-Key"), orderNow(req), req.app.get("restaurantOrderHours"),
+    req.body, req.get("Idempotency-Key"), orderNow(req), req.app.get("restaurantOrderHours"), req.telegramCustomerId,
   );
   const view = pickupOrderView(order);
   if (created) await publish(req, "order.new", order, view);

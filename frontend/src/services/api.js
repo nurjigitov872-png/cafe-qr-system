@@ -1,4 +1,6 @@
 import { emitOrderStatus } from "../notifications/events.js";
+import { telegramCustomerHeaders } from "./customerTelegram";
+import { getCustomerOrderValue, setCustomerOrderValue } from "./telegramOrderStorage";
 import { API as API_URL } from "../config/connections.js";
 
 const request = (url, options = {}) => fetch(url, { ...options, redirect: "error" });
@@ -47,13 +49,13 @@ export const fetchProducts = async (params = {}) => {
 
 const rememberOrder = (data) => {
   if (data.order?._id && data.orderToken) {
-    localStorage.setItem("order_token_" + data.order._id, data.orderToken);
+    setCustomerOrderValue("order_token_" + data.order._id, data.orderToken);
   }
   return data;
 };
 
 const orderHeaders = (id) => {
-  const token = localStorage.getItem("order_token_" + id) || getToken();
+  const token = getCustomerOrderValue("order_token_" + id) || getToken();
   return token ? { Authorization: "Bearer " + token } : {};
 };
 
@@ -62,6 +64,7 @@ export const createOrder = async (orderData, requestId) => {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
+      ...(await telegramCustomerHeaders()),
       ...(requestId && { "Idempotency-Key": requestId }),
     },
     body: JSON.stringify(orderData),

@@ -78,9 +78,10 @@ router.post("/reverse-geocode", handle(async (req, res) => {
 }));
 
 router.post("/orders", handle(async (req, res) => {
-  const { order, created } = await service.checkout(req.body, req.get("Idempotency-Key"), orderNow(req), req.app.get("restaurantOrderHours"));
+  const { order, created } = await service.checkout(req.body, req.get("Idempotency-Key"), orderNow(req), req.app.get("restaurantOrderHours"), req.telegramCustomerId);
   if (created) {
     emit(req, order, "delivery:updated", "order:new");
+    await req.app.get("customerTelegram")?.publish("order.new", order);
     void telegram.publish("order.new", order);
   }
   res.status(created ? 201 : 200).json({ order: service.view(order), orderToken: signToken({ role: "customer" }, order._id) });
@@ -130,6 +131,7 @@ async function liveMap(res, scope) {
 
 router.patch("/orders/:id/cancel", requireOrderAccess, handle(async (req, res) => {
   const order = await service.cancel(req.params.id, req.auth.role === "customer");
+  await req.app.get("customerTelegram")?.publish("order.status", order);
   void telegram.publish("order.status", order);
   emit(req, order, "delivery:updated", "order:updated");
   res.json(service.view(order));
@@ -385,7 +387,11 @@ async function courierHistory(req, res, mine) {
 router.patch("/courier/orders/:id/state", courierOnly, handle(async (req, res) => {
   const code = typeof req.body?.code === "string" ? req.body.code.trim().toUpperCase() : undefined;
   const order = await service.advance(req.params.id, req.courier._id, req.body?.state, code);
-  if (["en_route", "delivered"].includes(order.deliveryState)) void telegram.publish("courier." + order.deliveryState, order);
+  if (["en_route", "delivered"].includes(order.deliveryState)) {
+    const event = "courier." + order.deliveryState;
+    await req.app.get("customerTelegram")?.publish(event, order);
+    void telegram.publish(event, order);
+  }
   emit(req, order, "delivery:updated", "order:updated");
   res.json(service.view(order));
 }));

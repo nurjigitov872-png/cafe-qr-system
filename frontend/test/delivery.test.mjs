@@ -36,7 +36,7 @@ test("Telegram delivery states and retry controls are translated in four languag
 
 test("Delivery requests preserve idempotency and keep GPS and contact responses out of browser cache", async () => {
   const source = fs.readFileSync(new URL("../src/services/delivery.js", import.meta.url), "utf8")
-    .replace('import { API } from "../config/connections.js";', 'const API = "https://staging.invalid/api";')
+    .replace('import { telegramCustomerHeaders } from "./customerTelegram";', 'const telegramCustomerHeaders = async () => ({});').replace('import { API } from "../config/connections.js";', 'const API = "https://staging.invalid/api";')
     .replace('import { authHeaders } from "./api.js";', 'const authHeaders = () => ({ Authorization: "Bearer admin-test" });');
   const api = await import("data:text/javascript;base64," + Buffer.from(source).toString("base64"));
   const calls = [];

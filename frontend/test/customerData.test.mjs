@@ -21,9 +21,9 @@ test("different variants remain separate cart/order lines", () => {
   assert.equal(payload.items.length, 2); assert.equal(payload.totalAmount, 400);
   assert.equal(payload.orderType, "takeaway"); assert.equal(payload.tableNumber, 7);
 });
-test("customer payload keeps existing fallback values and contains no admin token fields", () => {
+test("customer payload keeps checkout defaults without assigning a missing table or admin token", () => {
   const payload = orderPayload("bad", [], undefined, undefined, undefined);
-  assert.equal(payload.tableNumber, 1); assert.equal(payload.orderType, "takeaway");
+  assert.equal(payload.tableNumber, undefined); assert.equal(payload.orderType, "takeaway");
   assert.equal(payload.paymentMethod, "cash"); assert.equal(payload.totalAmount, 0);
   assert.equal(payload.comment, ""); assert.ok(!("token" in payload));
 });

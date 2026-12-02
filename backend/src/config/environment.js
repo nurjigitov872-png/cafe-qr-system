@@ -62,6 +62,7 @@ function validateEnvironment(env) {
   const origins = [...new Set([env.CLIENT_URL, env.CORS_ORIGIN].filter(present))].map(webOrigin);
   if (!origins.length) fail("CLIENT_URL or CORS_ORIGIN is required");
   if (origins.some(url => local ? !loopback(url.hostname) : url.protocol !== "https:" || loopback(url.hostname))) fail("frontend origin environment mismatch");
+  require("./customerTelegram").customerTelegramConfig(env, origins.map(url => url.origin));
   return Object.freeze({ appEnv, port, host: local ? "127.0.0.1" : "0.0.0.0", mongoUri: env.MONGO_URI,
     allowedOrigins: origins.map(url => url.origin), telegramEnabled: telegramAllowed(env), pushEnabled: pushAllowed(env) });
 }

@@ -180,6 +180,7 @@ router.post("/orders/:id/report", requireManual, requireOrderAccess, handle(asyn
 router.post("/admin/:id/decision", requireManual, requireAdmin, handle(async (req, res) => {
   const order = await policy.manualDecision(Order, req.params.id, req.body, req.auth.sub).select(noHistory);
   if (!order) return res.sendStatus(409);
+  if (order.payment.status === "paid") await req.app.get("customerTelegram")?.publish("payment.paid", order);
   void telegram.publish(order.payment.status === "paid" ? "payment.paid" : "payment.rejected", order);
   res.json(view(order));
 }));
@@ -243,6 +244,7 @@ router.post("/admin/:id/cash", requireAdmin, handle(async (req, res) => {
   const order = await policy.transition(Order, { ...match, status: { $in: pending }, "payment.status": "pending" },
     "paid", { source: "staff", actor: req.auth.sub }, "paid").select(noHistory);
   if (order) {
+    await req.app.get("customerTelegram")?.publish("payment.paid", order);
     void telegram.publish("payment.paid", order);
     return res.json(view(order));
   }

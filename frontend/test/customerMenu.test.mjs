@@ -43,7 +43,7 @@ test("API translations take precedence; changed source text does not receive sta
  const menu=selectCustomerMenu(data,manifest);assert.equal(localizedField(menu[0],"name","en"),"Changed");assert.equal(localizedField(menu[1],"name","en"),"Approved API label");
 });
 test("existing API order and waiter integrations work against fake fetch only",async()=>{
- const source=fs.readFileSync(new URL("../src/services/api.js",import.meta.url),"utf8").replace('import { API as API_URL } from "../config/connections.js";', 'const API_URL="https://fake.invalid/api";').replace("../notifications/events.js",new URL("../src/notifications/events.js",import.meta.url).href);
+ const source=fs.readFileSync(new URL("../src/services/api.js",import.meta.url),"utf8").replace('import { telegramCustomerHeaders } from "./customerTelegram";', 'const telegramCustomerHeaders = async () => ({});').replace('import { getCustomerOrderValue, setCustomerOrderValue } from "./telegramOrderStorage";', 'const getCustomerOrderValue = key => localStorage.getItem(key), setCustomerOrderValue = (key, value) => localStorage.setItem(key, value);').replace('import { API as API_URL } from "../config/connections.js";', 'const API_URL="https://fake.invalid/api";').replace("../notifications/events.js",new URL("../src/notifications/events.js",import.meta.url).href);
  const oldFetch=globalThis.fetch,oldStorage=globalThis.localStorage;const calls=[],storage=new Map();
  globalThis.localStorage={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)};
  globalThis.fetch=async(url,init)=>{calls.push({url,...init,body:JSON.parse(init.body)});return {ok:true,json:async()=>url.endsWith("/orders")?{order:{_id:"fake-order"},orderToken:"fake-owner-token"}:{success:true}};};

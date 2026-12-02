@@ -1,8 +1,9 @@
+import { getCustomerOrderValue } from "./telegramOrderStorage";
 import { API } from "../config/connections";
 import { authHeaders } from "./api";
 
 export async function paymentRequest(path, { method = "GET", body, orderId, qrToken, asBlob = false } = {}) {
-  const token = qrToken || (orderId && localStorage.getItem("order_token_" + orderId));
+  const token = qrToken || (orderId && getCustomerOrderValue("order_token_" + orderId));
   const upload = body instanceof Blob;
   const response = await fetch(API + "/payments" + path, {
     method, cache: "no-store", redirect: "error",

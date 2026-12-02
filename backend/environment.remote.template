@@ -12,6 +12,8 @@ ADMIN_USERNAME=
 ADMIN_PASSWORD=
 JWT_SECRET=
 TELEGRAM_ENABLED=false
+# Customer Telegram is staging-only. See docs/customer-telegram.md.
+CUSTOMER_TELEGRAM_ENABLED=false
 WEB_PUSH_ENABLED=false
 PUSH_TEST_ENABLED=false
 # Set flags true only with independently verified environment-specific credentials.

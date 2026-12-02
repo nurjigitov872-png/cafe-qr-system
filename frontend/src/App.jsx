@@ -1,8 +1,11 @@
 import { telegramAdminPath } from "./utils/telegramAdminLinks.mjs";
 import PushTestPage from "./pages/PushTestPage";
 import NotificationCenter from "./components/NotificationCenter";
-import React from "react";
-import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import React, { useEffect } from "react";
+import { customerTelegramEnabled, loadTelegram, telegramLaunch } from "./services/customerTelegram";
+import { TelegramCustomer } from "./pages/TelegramCustomer";
+import AdminTelegramMarketing from "./pages/AdminTelegramMarketing";
+import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 
 import MenuPage from "./pages/MenuPage";
 import SuccessPage from "./pages/SuccessPage";
@@ -39,11 +42,36 @@ function RequireAdmin({ children }) {
   return children;
 }
 
+function TableMenu() {
+  const { tableId } = useParams();
+  return /^[1-9]\d*$/.test(tableId) && Number.isSafeInteger(Number(tableId))
+    ? <MenuPage key="table-menu" /> : <Navigate to="/" replace />;
+}
+
 export default function App() {
+  useEffect(() => {
+    let mounted = true;
+    void loadTelegram().then(app => {
+      if (!mounted || !app || !telegramLaunch()) return;
+      document.documentElement.classList.add("telegram-mini-app");
+      app.ready();
+      app.expand();
+    });
+    return () => {
+      mounted = false;
+      document.documentElement.classList.remove("telegram-mini-app");
+    };
+  }, []);
   return (
     <><NotificationCenter /><Routes>
-      <Route path="/" element={<Navigate to="/table/1" replace />} />
-      <Route path="/table/:tableId" element={<MenuPage key="table-menu" />} />
+      <Route path="/" element={<MenuPage key="restaurant-menu" browse />} />
+      <Route path="/table/:tableId" element={<TableMenu />} />
+      {customerTelegramEnabled && <>
+        <Route path="/telegram" element={<MenuPage key="telegram-menu" browse />} />
+        <Route path="/telegram/orders" element={<TelegramCustomer />} />
+        <Route path="/telegram/offers" element={<TelegramCustomer offers />} />
+        <Route path="/admin/telegram-marketing" element={<RequireAdmin><AdminTelegramMarketing /></RequireAdmin>} />
+      </>}
       {deliveryEnabled && <Route path="/delivery" element={<MenuPage key="delivery-menu" delivery />} />}
       {deliveryEnabled && <Route path="/delivery/order/:orderId" element={<DeliveryOrder />} />}
       {deliveryEnabled && <Route path="/courier" element={<CourierPage />} />}

@@ -6,6 +6,7 @@ import { kitchenLabel } from "../i18n/kitchen";
 import { bookingTime } from "../services/reservations";
 import { pickupLabel } from "../i18n/pickup";
 import { pickupEnabled } from "../config/pickup";
+import { getCustomerOrderValue } from "../services/telegramOrderStorage";
 import useCustomerPreferences from "../i18n/useCustomerPreferences";
 import { localizedField } from "../i18n/customer";
 import React, { useCallback, useEffect, useState } from "react";
@@ -80,7 +81,7 @@ export default function MyOrderPage({
       setCancelLoading(false);
     }
   };
-  const table = order?.tableNumber || localStorage.getItem("lastOrderTable") || 1;
+  const table = order?.tableNumber || getCustomerOrderValue("lastOrderTable");
   const pickup = pickupEnabled && order?.channel === "pickup";
   const pickupPath = pickup ? "/pickup" : undefined;
   if (deliveryEnabled && order?.channel === "delivery") return <Navigate to={"/delivery/order/" + orderId} replace />;
@@ -95,5 +96,5 @@ export default function MyOrderPage({
             dinein: t("Залда"),
             takeaway: t("Алып кетүү"),
             delivery: t("Жеткирүү")
-          }[order.orderType] || ""}</p><ul className="cafe-tracking-items">{(order.items || []).map((item, index) => <li key={index}><div><strong>{localizedField(item, "name", language)} × {item.qty}</strong>{Object.keys(item.selectedOptions || {}).length > 0 && <small>{Object.entries(item.selectedOptions).map(([key, value]) => key + ": " + value).join(" · ")}</small>}</div><span>{money(item.price * item.qty)}</span></li>)}</ul>{order.comment && <p className="cafe-tracking-comment"><strong>{t("Комментарий: ")}</strong>{order.comment}</p>}<div className="cafe-cart-total"><span>{t("Жалпы сумма")}</span><strong>{money(order.totalAmount)}</strong></div>{renderPayment(order)}{paymentReturn && order.paymentStatus !== "paid" && <p className="cafe-payment-note">{t("Төлөмдүн ийгиликтүү аяктаганы азырынча ырасталган жок. Официанттан тактап алыңыз.")}</p>}</>}<div className="cafe-result-actions">{orderId && <button className="cafe-button cafe-button-outline" disabled={loading || cancelLoading} onClick={load}>{t("Статусту жаңыртуу")}</button>}{order?.status === "pending" && <button className="cafe-button cafe-button-danger" onClick={cancel} disabled={cancelLoading || loading}>{cancelLoading ? t("Жокко чыгарылууда…") : t("Заказды жокко чыгаруу")}</button>}<Link className="cafe-button cafe-button-primary" to={pickupPath || "/table/" + table}>{t("Менюга кайтуу")}<CafeIcon name="arrow" /></Link></div></section></CafeFrame>;
+          }[order.orderType] || ""}</p><ul className="cafe-tracking-items">{(order.items || []).map((item, index) => <li key={index}><div><strong>{localizedField(item, "name", language)} × {item.qty}</strong>{Object.keys(item.selectedOptions || {}).length > 0 && <small>{Object.entries(item.selectedOptions).map(([key, value]) => key + ": " + value).join(" · ")}</small>}</div><span>{money(item.price * item.qty)}</span></li>)}</ul>{order.comment && <p className="cafe-tracking-comment"><strong>{t("Комментарий: ")}</strong>{order.comment}</p>}<div className="cafe-cart-total"><span>{t("Жалпы сумма")}</span><strong>{money(order.totalAmount)}</strong></div>{renderPayment(order)}{paymentReturn && order.paymentStatus !== "paid" && <p className="cafe-payment-note">{t("Төлөмдүн ийгиликтүү аяктаганы азырынча ырасталган жок. Официанттан тактап алыңыз.")}</p>}</>}<div className="cafe-result-actions">{orderId && <button className="cafe-button cafe-button-outline" disabled={loading || cancelLoading} onClick={load}>{t("Статусту жаңыртуу")}</button>}{order?.status === "pending" && <button className="cafe-button cafe-button-danger" onClick={cancel} disabled={cancelLoading || loading}>{cancelLoading ? t("Жокко чыгарылууда…") : t("Заказды жокко чыгаруу")}</button>}<Link className="cafe-button cafe-button-primary" to={pickupPath || (table ? "/table/" + table : "/")}>{t("Менюга кайтуу")}<CafeIcon name="arrow" /></Link></div></section></CafeFrame>;
 }

@@ -1,5 +1,6 @@
 import OrderPayment from "../components/OrderPayment";
 import { paymentsEnabled } from "../config/payments";
+import { getCustomerOrderValue } from "../services/telegramOrderStorage";
 import React, { useCallback } from "react";
 import { Link, useParams } from "react-router-dom";
 import { CafeFrame, CUSTOMER_STATUSES, CUSTOMER_PAYMENTS } from "../components/CustomerUI";
@@ -15,7 +16,7 @@ export default function DeliveryOrder() {
   const { orderId } = useParams();
   const { language, t, money } = useCustomerPreferences();
   const d = key => deliveryLabel(language, key);
-  const token = localStorage.getItem("order_token_" + orderId);
+  const token = getCustomerOrderValue("order_token_" + orderId);
   const loader = useCallback(() => deliveryRequest("/orders/" + orderId, { token }), [orderId, token]);
   const { data: order, error } = useDeliveryData(loader);
   const paymentFallback = order && <p>{t(CUSTOMER_PAYMENTS[order.paymentStatus] || order.paymentStatus)}</p>;

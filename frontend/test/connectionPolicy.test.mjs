@@ -51,7 +51,7 @@ test("invalid config prevents actual API, notification and socket consumers from
       const config = dataUrl(runtime + `\n// case ${index}`);
       for (const path of ["services/api.js", "services/socket.js", "notifications/client.js"]) {
         const source = fs.readFileSync(new URL("../src/" + path, import.meta.url), "utf8")
-          .replaceAll("../config/connections.js", config)
+          .replace('import { telegramCustomerHeaders } from "./customerTelegram";', 'const telegramCustomerHeaders = async () => ({});').replace('import { getCustomerOrderValue, setCustomerOrderValue } from "./telegramOrderStorage";', 'const getCustomerOrderValue = key => localStorage.getItem(key), setCustomerOrderValue = (key, value) => localStorage.setItem(key, value);').replaceAll("../config/connections.js", config)
           .replaceAll("../notifications/events.js", new URL("../src/notifications/events.js", import.meta.url).href)
           .replace('import { io } from "socket.io-client";', 'const io = globalThis.__connectionTestIo;');
         await assert.rejects(import(dataUrl(source)), /Connection configuration/);

@@ -117,7 +117,7 @@ const hash = (purpose, value) => crypto.createHmac("sha256", key()).update(purpo
 const canonical = value => JSON.stringify(value, (_, current) => current && typeof current === "object" && !Array.isArray(current)
   ? Object.fromEntries(Object.entries(current).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : current);
 
-async function checkout(body, requestId, now, hours) {
+async function checkout(body, requestId, now, hours, telegramCustomerId) {
   if (!uuid.test(requestId || "") || !Array.isArray(body?.items) || body.items.length < 1 || body.items.length > 100) {
     throw new BookingError(400, "invalid");
   }
@@ -127,9 +127,9 @@ async function checkout(body, requestId, now, hours) {
   const provider = payments.checkoutProvider(body);
   const deliveryFingerprint = hash("checkout", canonical({ items, contact, provider }));
   async function replay() {
-    const existing = await Order.findOne({ deliveryRequestKey }).select("+deliveryFingerprint");
+    const existing = await Order.findOne({ deliveryRequestKey }).select("+deliveryFingerprint +telegramCustomerId");
     if (!existing) return null;
-    if (existing.deliveryFingerprint !== deliveryFingerprint) throw new BookingError(409, "idempotency_conflict");
+    if (existing.telegramCustomerId !== telegramCustomerId || existing.deliveryFingerprint !== deliveryFingerprint) throw new BookingError(409, "idempotency_conflict");
     return { order: existing, created: false };
   }
   const existing = await replay();
@@ -141,6 +141,7 @@ async function checkout(body, requestId, now, hours) {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const order = await Order.create({
+        telegramCustomerId,
         ...priced, totalAmount, orderType: "delivery", channel: "delivery", deliveryState: "unassigned",
         ...await payments.checkout(totalAmount, provider),
         deliveryProvider: "internal", deliveryFee, deliveryDistanceKm: distanceKm, deliveryMinutes, deliveryDemo: demo,

@@ -108,7 +108,10 @@ router.post("/", async (req, res) => {
       return res.status(400).json({ message: "Корзина бош" });
     }
 
-    const tableNumber = Number(body.tableNumber) || 1;
+    const tableNumber = Number(body.tableNumber);
+    if (!/^[1-9]\d*$/.test(String(body.tableNumber)) || Array.isArray(body.tableNumber) || !Number.isSafeInteger(tableNumber)) {
+      return res.status(400).json({ code: "invalid_table" });
+    }
     const comment = body.comment || "";
     const provider = paymentPolicy.checkoutProvider(body);
     const orderType = ["takeaway", "delivery"].includes(body.orderType) ? body.orderType : "dinein";
@@ -123,9 +126,9 @@ router.post("/", async (req, res) => {
       })) }, (_, value) => value && typeof value === "object" && !Array.isArray(value)
         ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value)).digest("hex");
     const replay = async () => {
-      const order = await Order.findOne({ qrPaymentRequest: requestKey }).select("+qrPaymentFingerprint");
+      const order = await Order.findOne({ qrPaymentRequest: requestKey }).select("+qrPaymentFingerprint +telegramCustomerId");
       if (!order) return false;
-      if (order.qrPaymentFingerprint !== fingerprint) res.status(409).json({ code: "idempotency_conflict" });
+      if (order.qrPaymentFingerprint !== fingerprint || order.telegramCustomerId !== req.telegramCustomerId) res.status(409).json({ code: "idempotency_conflict" });
       else res.json({ success: true, order, orderToken: signToken({ role: "customer" }, order._id) });
       return true;
     };
@@ -137,6 +140,7 @@ router.post("/", async (req, res) => {
     let order;
     try {
       order = await Order.create({
+        telegramCustomerId: req.telegramCustomerId,
         tableNumber, items: cleanItems, comment, orderType,
         paymentMethod: provider ? (provider === "cash" ? "cash" : "online") : body.paymentMethod === "online" ? "online" : "cash",
         ...await paymentPolicy.checkout(totalAmount, provider),
@@ -154,6 +158,7 @@ router.post("/", async (req, res) => {
       io.to(["admin", "kitchen", "waiter"]).emit("new-order", order);
     }
 
+    await req.app.get("customerTelegram")?.publish("order.new", order);
     await req.app.get("notifications")?.publish("order.new", order);
 
     // Notification failure must not turn a saved order into an HTTP error.
@@ -258,6 +263,7 @@ router.patch("/:id/status", requireAdmin, async (req, res) => {
       io.to(staff).emit("order-updated", eventOrder);
     }
 
+    await req.app.get("customerTelegram")?.publish("order.status", order);
     void telegram.publish("order.status", order);
     await req.app.get("notifications")?.publish("order.status", order);
     res.json(order);
@@ -289,6 +295,7 @@ router.patch("/:id/cancel", requireOrderAccess, async (req, res) => {
       io.to(staff).emit("order-updated", eventOrder);
     }
 
+    await req.app.get("customerTelegram")?.publish("order.status", order);
     void telegram.publish("order.status", order);
     await req.app.get("notifications")?.publish("order.status", order);
     res.json(order);
