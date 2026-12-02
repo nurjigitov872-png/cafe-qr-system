@@ -81,6 +81,7 @@
   accent-color: var(--pos-green);
 }
 .smart-dialog { color: var(--pos-text); background: var(--pos-panel); border: 1px solid var(--pos-line); border-radius: 16px; width: min(560px, calc(100vw - 32px)); max-height: 85dvh; overflow: auto; padding: 20px; box-sizing: border-box; }
+.smart-dialog[open] { position: fixed; inset: 50% auto auto 50%; margin: 0; transform: translate(-50%, -50%); }
 .smart-dialog::backdrop { background: #080b11bf; }
 .smart-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 8px 16px; }
 .smart-fields dd { margin: 0; }

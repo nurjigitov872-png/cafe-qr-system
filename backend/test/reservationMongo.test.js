@@ -286,6 +286,13 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
       { courierId: profile._id, revision: 0 }, stagingAdmin)));
     assert.deepEqual(assigned.map(response => response.status).sort(), [200, 409]);
     const firstIndex = assigned.findIndex(response => response.ok);
+    const logisticsPath = "/delivery/admin/orders?dashboard=true&search=" + deliveryId.slice(-8);
+    assert.equal((await call(logisticsPath, "GET", null, sessions[firstIndex].token)).status, 403);
+    const logistics = await (await call(logisticsPath, "GET", null, stagingAdmin)).json();
+    assert.deepEqual(logistics.orders.map(order => order._id), [deliveryId]);
+    assert.equal(logistics.orders[0].deliveryContact, undefined);
+    assert.equal(logistics.orders[0].deliveryCode, undefined);
+    assert.ok(logistics.stats.some(bucket => bucket._id.delivery === "assigned" && bucket._id.courier === profiles[firstIndex]._id));
     const waitingResponse = await call("/delivery/orders", "POST", deliveryInput, null, crypto.randomUUID());
     assert.equal(waitingResponse.status, 201);
     const waiting = await waitingResponse.json();
@@ -325,6 +332,12 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
     assert.deepEqual(identity(delivery.orderToken).audiences, ["order:" + deliveryId]);
     const trackingResult = await (await call("/delivery/orders/" + deliveryId, "GET", null, delivery.orderToken)).json();
     assert.equal(trackingResult.tracking.lat, zone.center.lat);
+    const liveDashboard = await (await call(logisticsPath, "GET", null, stagingAdmin)).json();
+    const liveDelivery = liveDashboard.live.find(row => row._id === deliveryId);
+    assert.equal(liveDelivery.tracking.lat, zone.center.lat);
+    assert.equal(liveDelivery.tracking.lng, zone.center.lng);
+    assert.equal(liveDelivery.deliveryContact, undefined);
+    assert.equal(liveDelivery.deliveryCode, undefined);
     assert.equal(trackingResult.deliveryCode, protectedOrder.deliveryCode);
     const adminResult = await (await call("/delivery/orders/" + deliveryId, "GET", null, stagingAdmin)).json();
     assert.equal(adminResult.deliveryCode, undefined);
@@ -446,6 +459,12 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
       assert.equal((await newlyCreated[3].json()).order._id, receipts[0].order._id);
       assert.ok(receipts.every(receipt => receipt.order.payment === undefined && receipt.order.paymentStatus === "pending"));
       const [qr, pickupPayment, deliveryPayment] = receipts;
+      const assignUnpaid = "/delivery/admin/orders/" + deliveryPayment.order._id + "/assign";
+      const target = { courierId: profiles[winnerIndex]._id, revision: 0 };
+      assert.equal((await call(assignUnpaid, "PATCH", target, stagingAdmin)).status, 409);
+      const pendingDelivery = await Order.findById(deliveryPayment.order._id);
+      assert.equal(pendingDelivery.deliveryState, "unassigned");
+      assert.equal(pendingDelivery.deliveryRevision, 0);
       const retryQr = await call("/orders", "POST", qrInput, null, qrKey);
       assert.equal(retryQr.status, 200);
       assert.equal((await retryQr.json()).order._id, qr.order._id);
@@ -528,6 +547,7 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
       assert.equal((await webhook("bank_qr", otherEvent)).status, 409);
       assert.equal((await webhook("bank_qr", { ...otherEvent, eventId: crypto.randomUUID() })).status, 204);
       assert.equal((await readPayment(deliveryPayment)).status, "failed");
+      assert.equal((await call(assignUnpaid, "PATCH", target, stagingAdmin)).status, 409);
       assert.equal((await webhook("mbank", { ...paid, status: "refunded", eventId: crypto.randomUUID() })).status, 204);
       assert.equal((await readPayment(pickupPayment)).status, "refunded");
       assert.equal((await webhook("mbank", paid)).status, 204);

@@ -1,0 +1,50 @@
+.logistics-dashboard .smart-metrics { grid-template-columns: repeat(auto-fit, minmax(min(148px, 100%), 1fr)); }
+.logistics-dashboard [data-tone="delivery"], .logistics-dashboard [data-tone="en_route"] { --smart-tone: #a5cefa; }
+.logistics-dashboard [data-tone="free"], .logistics-dashboard [data-tone="delivered"] { --smart-tone: #8ddab9; }
+.logistics-dashboard [data-tone="unassigned"], .logistics-dashboard [data-tone="busy"] { --smart-tone: #efd194; }
+.logistics-dashboard [data-tone="preparing"] { --smart-tone: #f2b78a; }
+.logistics-dashboard [data-tone="cancelled"] { --smart-tone: #ffb0b7; }
+.logistics-table th, .logistics-table td { vertical-align: top; }
+.logistics-table td:nth-child(2), .logistics-table td:nth-child(3) { font-variant-numeric: tabular-nums; }
+.logistics-order-status { display: grid; justify-items: start; gap: 5px; }
+.logistics-demo { display: block; color: #bac3ff; margin-top: 4px; font-weight: 650; }
+.logistics-tracking-grid, .logistics-couriers, .logistics-form-grid { display: grid; gap: 14px; }
+.logistics-tracking-grid { grid-template-columns: minmax(0, 1fr); margin-top: 12px; }
+.logistics-map {
+  position: relative;
+  min-height: clamp(220px, 28vw, 360px);
+  background: repeating-linear-gradient(0deg, transparent 0 29px, #a5cefa19 29px 30px),
+    repeating-linear-gradient(90deg, transparent 0 29px, #a5cefa19 29px 30px), #171e28;
+  border: 1px solid var(--pos-line);
+  border-radius: 12px;
+}
+.logistics-map-caption { position: absolute; bottom: 12px; left: 12px; color: var(--smart-muted); font-size: .83rem; }
+.logistics-map-pin {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: #283c52;
+  color: #a5cefa;
+}
+.logistics-map-pin[data-marker="courier"] { background: #294739; color: #8ddab9; }
+.logistics-tracking-details { min-width: 0; }
+.logistics-tracking-details dt, .logistics-courier small { color: var(--smart-muted); }
+.logistics-tracking-details dd { font-variant-numeric: tabular-nums; }
+.logistics-couriers, .logistics-form-grid { grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); margin-top: 12px; }
+.logistics-courier { background: #171c24; border: 1px solid var(--pos-line); border-radius: 12px; padding: 14px; min-width: 0; }
+.logistics-courier h3 { margin: 10px 0 0; }
+.logistics-courier .pos-row-actions { margin-top: 10px; }
+.logistics-tariffs > .pos-field { max-width: 360px; }
+.logistics-tariffs > button { margin-inline-end: 8px; }
+@media (min-width: 1000px) {
+  .logistics-tracking-grid { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+}
+@media (max-width: 1150px) {
+  .logistics-table tr { background: #171c24; border: 1px solid var(--pos-line); border-radius: 12px; padding: 10px; margin-bottom: 10px; }
+  .logistics-table tbody tr:nth-child(even) { background: #1b212a; }
+  .logistics-table td { vertical-align: baseline; }
+}

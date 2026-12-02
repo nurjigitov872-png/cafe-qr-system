@@ -1,10 +1,12 @@
 import React, { useEffect, useId, useRef } from "react";
-import { Activity, CircleCheck, CircleX, Clock3, FlaskConical, ListChecks, MessagesSquare, SearchCheck, Send } from "lucide-react";
+import { Activity, CircleCheck, CircleX, Clock3, FlaskConical, ListChecks, MessagesSquare, Package, PackageCheck, PackageX, Route, SearchCheck, Send, Truck, UserCheck, UserRound, Utensils } from "lucide-react";
 import "../pages/smartDashboard.css";
 
 const metricIcons = {
   paid: CircleCheck, pending: Clock3, review: SearchCheck, failed: CircleX, demo: FlaskConical,
   total: MessagesSquare, sent: Send, attempts: ListChecks,
+  delivery: Truck, unassigned: Package, preparing: Utensils, en_route: Route,
+  delivered: PackageCheck, cancelled: PackageX, free: UserCheck, busy: UserRound,
 };
 
 export function DashboardDialog({ title, closeLabel, onClose, children }) {

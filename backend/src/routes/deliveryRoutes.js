@@ -11,6 +11,7 @@ const { orderNow } = require("../utils/orderTiming");
 const { BookingError } = require("../utils/bookingTime");
 const { InvalidOrder } = require("../utils/orderPricing");
 const service = require("../utils/delivery");
+const payments = require("../utils/paymentService");
 
 const router = express.Router();
 const usernamePattern = /^[a-z0-9][a-z0-9_.-]{2,39}$/;
@@ -113,11 +114,63 @@ router.get("/admin/orders", requireAdmin, handle(async (req, res) => {
   const filter = req.query.state;
   const states = ["unassigned", ...service.activeStates, "delivered", "cancelled"];
   if (filter && !states.includes(filter)) throw new BookingError(400, "invalid");
+  if (req.query.dashboard === "true") return dashboard(req, res, filter);
   const orders = await Order.find({ channel: "delivery", ...(filter && { deliveryState: filter }) })
     .select("+deliveryGps +deliveryContact").sort({ createdAt: -1 }).limit(100);
   const config = await service.settings();
   res.json(orders.map(order => ({ ...service.view(order), tracking: service.tracking(order, config) })));
 }));
+
+function dashboardOrder(order) {
+  const provider = order.payment?.provider;
+  return {
+    ...service.view(order),
+    paymentProvider: provider,
+    paymentStatus: order.payment ? payments.effectiveStatus(order.payment, order.status) : order.paymentStatus,
+    paymentDemo: payments.providers[provider]?.demo === true,
+  };
+}
+
+async function dashboard(req, res, state) {
+  const page = Number(req.query.page ?? 0);
+  const { sort, courier, search, phase } = req.query;
+  if (!Number.isSafeInteger(page) || page < 0 || page > 10000 ||
+      (courier && (typeof courier !== "string" || !service.objectId.test(courier)))) {
+    throw new BookingError(400, "invalid");
+  }
+  const base = { channel: "delivery" };
+  const match = { ...base, ...(state && { deliveryState: state }), ...(courier && { courierId: courier }) };
+  if (!state && phase === "active") match.deliveryState = { $in: ["unassigned", ...service.activeStates] };
+  if (!state && phase === "history") match.deliveryState = { $in: ["delivered", "cancelled"] };
+  if (typeof search === "string" && search.trim()) {
+    const term = search.trim().replace(/^[#№]/, "");
+    match.$expr = /^[a-f0-9]{1,24}$/i.test(term)
+      ? { $regexMatch: { input: { $toString: "$_id" }, regex: term.toLowerCase() } }
+      : { $eq: [1, 0] };
+  }
+  const sorts = { oldest: { createdAt: 1, _id: 1 }, highest: { totalAmount: -1, _id: -1 }, lowest: { totalAmount: 1, _id: -1 } };
+  const orderBy = typeof sort === "string" && Object.hasOwn(sorts, sort) ? sorts[sort] : { createdAt: -1, _id: -1 };
+  const trackingOn = service.gpsEnabled();
+  const [orders, stats, live, config] = await Promise.all([
+    Order.find(match).sort(orderBy).skip(page * 25).limit(26),
+    Order.aggregate([{ $match: base }, { $group: {
+      _id: { courier: "$courierId", delivery: "$deliveryState", order: "$status" },
+      count: { $sum: 1 },
+    } }]),
+    trackingOn ? Order.find({ ...base, deliveryActive: true, deliveryState: "en_route" })
+      .select("+deliveryGps +deliveryContact").sort({ "deliveryGps.updatedAt": -1, _id: -1 }).limit(101) : [],
+    service.settings(),
+  ]);
+  res.json({
+    orders: orders.slice(0, 25).map(dashboardOrder),
+    next: orders.length > 25, stats, gpsEnabled: trackingOn,
+    live: live.slice(0, 100).map(order => ({
+      _id: order._id, courierId: order.courierId, deliveryDemo: order.deliveryDemo,
+      tracking: service.tracking(order, config),
+    })),
+    moreLive: live.length > 100,
+  });
+}
 
 router.patch("/admin/orders/:id/assign", requireAdmin, handle(async (req, res) => {
   const order = await service.assign(req.params.id, req.body?.courierId, req.body?.revision);

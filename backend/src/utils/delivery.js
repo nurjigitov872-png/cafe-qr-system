@@ -14,6 +14,11 @@ const gpsEnabled = () => deliveryEnabled() && process.env.DELIVERY_GPS_ENABLED =
 const objectId = /^[a-f0-9]{24}$/i;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const activeStates = ["assigned", "accepted", "picked_up", "en_route"];
+const dispatchPayment = { $or: [
+  { "payment.provider": "cash" },
+  { "payment.provider": { $exists: true }, "payment.status": "paid" },
+  { "payment.provider": { $exists: false }, $or: [{ paymentMethod: "cash" }, { paymentStatus: "paid" }] },
+] };
 const defaults = {
   center: { lat: 42.8746, lng: 74.5698 }, radiusKm: 8, baseFee: 100, feePerKm: 15, speedKmh: 20, demo: true,
 };
@@ -179,6 +184,7 @@ async function assign(id, courierId, revision) {
       if (!courier) throw new BookingError(409, "courier_unavailable");
       const order = await Order.findOneAndUpdate({
         _id: id, channel: "delivery", deliveryRevision: revision, deliveryState: { $in: ["unassigned", "assigned", "accepted"] },
+        ...dispatchPayment,
       }, { $set: { courierId, deliveryState: "assigned", deliveryActive: true }, $inc: { deliveryRevision: 1 } },
       { session, new: true });
       if (!order) throw new BookingError(409, "conflict");
@@ -205,7 +211,7 @@ async function advance(id, courierId, next, code) {
   const transitions = { accepted: "assigned", picked_up: "accepted", en_route: "picked_up", delivered: "en_route" };
   const previous = Object.hasOwn(transitions, next) ? transitions[next] : undefined;
   if (!previous) throw new BookingError(400, "invalid_transition");
-  const base = { _id: id, channel: "delivery", courierId, deliveryActive: true, deliveryState: previous,
+  const base = { _id: id, channel: "delivery", courierId, deliveryActive: true, deliveryState: previous, $and: [dispatchPayment],
     ...(next === "picked_up" && { status: "ready" }) };
   const delivered = next === "delivered";
   const now = new Date();
