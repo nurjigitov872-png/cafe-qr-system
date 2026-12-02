@@ -386,7 +386,6 @@ router.patch("/courier/orders/:id/state", courierOnly, handle(async (req, res) =
   const code = typeof req.body?.code === "string" ? req.body.code.trim().toUpperCase() : undefined;
   const order = await service.advance(req.params.id, req.courier._id, req.body?.state, code);
   if (["en_route", "delivered"].includes(order.deliveryState)) void telegram.publish("courier." + order.deliveryState, order);
-  if (order.deliveryState === "delivered") void telegram.publish("order.status", order);
   emit(req, order, "delivery:updated", "order:updated");
   res.json(service.view(order));
 }));

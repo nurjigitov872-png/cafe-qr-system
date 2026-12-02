@@ -1,0 +1,19 @@
+.telegram-history-entry {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+  padding: 13px 10px;
+  border-bottom: 1px solid var(--pos-line);
+}
+.telegram-history-entry:hover { background: #ffffff07; }
+.telegram-history-content { min-width: 0; }
+.telegram-history-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 4px; color: var(--smart-muted); font-size: .82rem; }
+.telegram-preview-excerpt { margin: 3px 0; color: var(--smart-muted); }
+.telegram-history-reason { margin: 3px 0 0; font-size: .82rem; color: #efd194; }
+.telegram-preview { margin-top: 15px; }
+.telegram-preview-text { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--pos-sidebar); padding: 14px; border: 1px solid var(--pos-line); border-radius: 11px; }
+@media (max-width: 580px) {
+  .telegram-history-entry { grid-template-columns: auto minmax(0, 1fr); }
+  .telegram-history-entry > button { grid-column: 2; justify-self: start; }
+}

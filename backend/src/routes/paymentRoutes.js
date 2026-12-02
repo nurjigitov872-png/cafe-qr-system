@@ -8,7 +8,7 @@ const policy = require("../utils/paymentService");
 
 const router = express.Router();
 const projection = "_id channel status payment createdAt";
-const noHistory = "_id channel status tableNumber createdAt updatedAt payment.id payment.amount payment.currency payment.provider payment.status payment.expiresAt payment.recipient payment.qrAsset";
+const noHistory = "_id channel orderType status tableNumber totalAmount deliveryFee deliveryDemo createdAt updatedAt payment.id payment.amount payment.currency payment.provider payment.status payment.expiresAt payment.recipient payment.qrAsset";
 const pending = policy.activeOrders;
 const manual = "mbank_manual";
 const validId = /^[a-f0-9]{24}$/i;
@@ -72,7 +72,7 @@ router.post("/demo/webhook/:provider", express.raw({ type: "application/json", l
     ...(source === "pending" && event.status !== "expired" && { "payment.expiresAt": { $gt: now } }),
   }, event.status, { eventId: event.eventId, source: "demo" }).select(noHistory);
   if (update) {
-    if (event.status === "paid") void telegram.publish("payment.paid", update);
+    if (["paid", "failed"].includes(event.status)) void telegram.publish("payment." + event.status, update);
     return res.sendStatus(204);
   }
   const replay = await Order.exists({ ...match, "payment.history": { $elemMatch: { eventId: event.eventId, status: event.status } } });

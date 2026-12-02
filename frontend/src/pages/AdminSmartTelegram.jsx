@@ -1,4 +1,5 @@
 import React, { useCallback, useState } from "react";
+import { Bell, Bike, CalendarDays, CircleAlert, CircleCheck, CircleX, CreditCard, Package, ShoppingBag, UserRound, Utensils } from "lucide-react";
 import AdminLayout from "../components/AdminLayout";
 import { DashboardDialog, DashboardMetrics, DashboardPages, DashboardSelect, DashboardSkeleton } from "../components/DashboardControls";
 import { API } from "../config/connections";
@@ -9,13 +10,30 @@ import { paymentLabel } from "../i18n/payments";
 import { smartTelegramLabel } from "../i18n/smartTelegram";
 import useAdminAuth from "./useAdminAuth";
 import useDeliveryData from "./useDeliveryData";
+import "./smartTelegramDashboard.css";
 
 const kinds = [
   "order.new", "order.status", "reservation.new", "reservation.confirmed", "reservation.cancelled", "waiter.called",
-  "payment.review", "payment.paid", "payment.rejected", "courier.assigned", "courier.en_route", "courier.delivered",
+  "payment.review", "payment.paid", "payment.rejected", "payment.failed", "courier.assigned", "courier.en_route", "courier.delivered",
 ];
 const states = ["queued", "sending", "retrying", "sent", "failed", "unknown"];
-const initialFilters = { issues: false, kind: "", state: "", from: "", to: "" };
+const initialFilters = { issues: false, kind: "", state: "", from: "", to: "", search: "" };
+const eventIcons = {
+  "reservation.new": CalendarDays, "reservation.confirmed": CalendarDays,
+  "reservation.cancelled": CircleX, "payment.review": CreditCard, "payment.paid": CreditCard,
+  "payment.rejected": CircleAlert, "payment.failed": CircleAlert, "waiter.called": Bell,
+  "courier.assigned": UserRound, "courier.en_route": Bike, "courier.delivered": CircleCheck,
+};
+const newOrderIcons = { qr: Utensils, pickup: ShoppingBag, delivery: Bike };
+const orderIcons = { preparing: Utensils, ready: Package, served: CircleCheck, cancelled: CircleX };
+const shortOrder = entry => /^(order|courier|payment)\./.test(entry.kind || "") && entry.entityId
+  ? " · #" + entry.entityId.slice(-8).toUpperCase() : "";
+
+function EventIcon({ entry }) {
+  const Icon = (entry.kind === "order.new" ? newOrderIcons[entry.channel]
+    : entry.kind === "order.status" ? orderIcons[entry.orderStatus] : eventIcons[entry.kind]) ?? Bell;
+  return <span className="smart-metric-icon telegram-event-icon"><Icon size={19} aria-hidden="true" /></span>;
+}
 
 export default function AdminSmartTelegram() {
   const { loading } = useAdminAuth();
@@ -25,11 +43,11 @@ export default function AdminSmartTelegram() {
   const p = key => paymentLabel(language, key);
   const [page, setPage] = useState(0);
   const [filters, setFilters] = useState(initialFilters);
-  const [selected, setSelected] = useState(null);
+  const [selectedId, setSelectedId] = useState(null);
   const set = (key, value) => { setFilters(current => ({ ...current, [key]: value })); setPage(0); };
   const query = useCallback(async () => {
-    const params = new URLSearchParams({ page, issues: filters.issues });
-    for (const key of ["kind", "state", "from", "to"]) if (filters[key]) params.set(key, filters[key]);
+    const params = new URLSearchParams({ page, issues: filters.issues, preview: "true" });
+    for (const key of ["kind", "state", "from", "to", "search"]) if (filters[key]) params.set(key, filters[key]);
     const response = await fetch(API + "/smart-telegram/admin?" + params, {
       headers: authHeaders(), cache: "no-store", redirect: "error",
     });
@@ -41,6 +59,7 @@ export default function AdminSmartTelegram() {
     return response.json();
   }, [page, filters]);
   const { data, error, load } = useDeliveryData(query, !loading);
+  const selected = data?.notifications.find(entry => entry._id === selectedId);
   const time = new Intl.DateTimeFormat(language, { dateStyle: "short", timeStyle: "short", timeZone: "Asia/Bishkek" });
   const formatDate = value => value && Number.isFinite(+new Date(value)) ? time.format(new Date(value)) : "—";
   const totals = data?.totals ?? [];
@@ -62,6 +81,8 @@ export default function AdminSmartTelegram() {
       {!loading && <section className="pos-panel">
         <h2>{p("history")}</h2>
         <div className="smart-controls">
+          <label className="pos-field">{d("search")}<input type="search" maxLength={27} placeholder={p("orderNumber")}
+            value={filters.search} onChange={event => set("search", event.target.value)} /></label>
           <DashboardSelect label={d("event")} value={filters.kind} onChange={value => set("kind", value)} options={options(kinds)} />
           <DashboardSelect label={t("notificationStatus")} value={filters.state} onChange={value => set("state", value)} options={options(states)} />
           <label className="pos-field">{d("from")}<input type="date" max={filters.to || undefined} value={filters.from}
@@ -70,26 +91,39 @@ export default function AdminSmartTelegram() {
             onChange={event => set("to", event.target.value)} /></label>
         </div>
         <label className="smart-check"><input type="checkbox" checked={filters.issues} onChange={event => set("issues", event.target.checked)} /> {t("issues")}</label>
-        {data?.notifications.map(entry => <article className="pos-product-row smart-toolbar smart-notification-row" key={entry._id}>
-          <div className="pos-product-info">
-            <strong>{t(entry.kind || "unknown")}{entry.entityId && " · #" + entry.entityId.slice(-8)}{entry.demo && " · DEMO"}</strong>
-            <p><span className="smart-badge" data-tone={entry.state}>{t(entry.state)}</span> · {formatDate(entry.updatedAt || entry.createdAt)}</p>
+        {data?.notifications.map(entry => <article className="telegram-history-entry" key={entry._id}>
+          <EventIcon entry={entry} />
+          <div className="telegram-history-content">
+            <strong>{t(entry.kind || "unknown")}{shortOrder(entry)}{entry.demo && " · DEMO"}</strong>
+            {entry.preview && <p className="telegram-preview-excerpt">{entry.preview.split("\n")[0]}</p>}
+            <div className="telegram-history-meta">
+              <span className="smart-badge" data-tone={entry.state}>{t(entry.state)}</span>
+              <span>{entry.sentAt ? t("sentAt") : d("updated")} · {formatDate(entry.sentAt || entry.updatedAt || entry.createdAt)}</span>
+              <span>{t("attempts")} · {entry.attempts ?? "—"}</span>
+            </div>
+            {entry.reason && <p className="telegram-history-reason">{t(entry.reason === "unconfirmed" ? "unknown" : entry.reason)}</p>}
+            {entry.nextAttemptAt && <p className="telegram-history-reason">{t("nextAttempt")} · {formatDate(entry.nextAttemptAt)}</p>}
           </div>
-          <button className="pos-button pos-button--quiet" onClick={() => setSelected(entry)}>{d("details")}</button>
+          <button className="pos-button pos-button--quiet" onClick={() => setSelectedId(entry._id)}>{d("details")}</button>
         </article>)}
         {data && !data.notifications.length && <p>{t("empty")}</p>}
         <DashboardPages page={page} next={data?.next} setPage={setPage} label={p} />
       </section>}
-      {selected && <DashboardDialog title={t(selected.kind || "unknown")} closeLabel={d("close")} onClose={() => setSelected(null)}>
+      {selected && <DashboardDialog title={t(selected.kind || "unknown")} closeLabel={d("close")} onClose={() => setSelectedId(null)}>
         <dl className="smart-fields">
-          <dt>{d("event")}</dt><dd>{t(selected.kind || "unknown")}{selected.entityId && " · #" + selected.entityId.slice(-8)}</dd>
+          <dt>{d("event")}</dt><dd>{t(selected.kind || "unknown")}{shortOrder(selected)}</dd>
           <dt>{t("notificationStatus")}</dt><dd>{t(selected.state)}{selected.demo && " · DEMO"}</dd>
           <dt>{t("attempts")}</dt><dd>{selected.attempts ?? "—"}</dd>
           <dt>{d("created")}</dt><dd>{formatDate(selected.createdAt)}</dd>
           <dt>{d("updated")}</dt><dd>{formatDate(selected.updatedAt)}</dd>
-          {selected.reason && <><dt>{d("details")}</dt><dd>{t(selected.reason === "unconfirmed" ? "unknown" : selected.reason)}</dd></>}
+          {selected.sentAt && <><dt>{t("sentAt")}</dt><dd>{formatDate(selected.sentAt)}</dd></>}
+          {selected.reason && <><dt>{t("reason")}</dt><dd>{t(selected.reason === "unconfirmed" ? "unknown" : selected.reason)}</dd></>}
           {selected.nextAttemptAt && <><dt>{t("nextAttempt")}</dt><dd>{formatDate(selected.nextAttemptAt)}</dd></>}
         </dl>
+        {selected.state === "sent" && <section className="telegram-preview" aria-label={t("preview")}>
+          <h3>{t("preview")}</h3>
+          {selected.preview ? <div className="telegram-preview-text">{selected.preview}</div> : <p>{t("previewUnavailable")}</p>}
+        </section>}
       </DashboardDialog>}
     </div>
   </AdminLayout>;

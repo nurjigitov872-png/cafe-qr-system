@@ -1,75 +1,9 @@
 const mongoose = require("mongoose");
 const { randomUUID } = require("node:crypto");
 const { smartTelegramConfig } = require("../config/integrations");
-const { providers, effectiveStatus, statuses } = require("./paymentPolicy");
+const { events, message, formatVersion } = require("./smartTelegramMessage");
 
 const enabled = (env = process.env) => env.APP_ENV === "staging" && env.SMART_TELEGRAM_ENABLED === "true";
-const events = Object.freeze({
-  "order.new": "Жаңы заказ", "order.status": "Заказдын статусу",
-  "reservation.new": "Жаңы брондоо", "reservation.confirmed": "Брондоо ырасталды",
-  "reservation.cancelled": "Брондоо жокко чыгарылды", "waiter.called": "Официант чакырылды",
-  "payment.review": "Кардар төлөгөнүн билдирди", "payment.paid": "Төлөм ырасталды", "courier.assigned": "Курьер дайындалды",
-  "courier.en_route": "Курьер жолдо", "courier.delivered": "Заказ жеткирилди",
-  "payment.rejected": "Төлөм четке кагылды",
-});
-const orderStatuses = ["pending", "preparing", "ready", "served", "cancelled"];
-const channels = ["pickup", "delivery"];
-const orderStatusNames = { pending: "Күтүүдө", preparing: "Даярдалууда", ready: "Даяр", served: "Аткарылды", cancelled: "Жокко чыгарылды" };
-const timestamp = new Intl.DateTimeFormat("ky-KG", {
-  dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Bishkek",
-});
-
-function itemLine(item) {
-  if (typeof item?.name !== "string" || !Number.isSafeInteger(item.qty) || item.qty < 1) return "";
-  const name = item.name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").replace(/\s+/g, " ").trim();
-  return name ? "• " + Array.from(name).slice(0, 80).join("") + " × " + item.qty : "";
-}
-const paymentNames = Object.freeze({ cash: "Накталай", mbank: "MBANK", mbank_manual: "MBANK", bank_qr: "Банктык QR", o_dengi: "О!Деньги", online: "Онлайн", card_online: "Онлайн" });
-const paymentStatuses = Object.freeze({ pending: "Күтүүдө", review: "Төлөм текшерилүүдө", paid: "Төлөндү", failed: "Өткөн жок", expired: "Мөөнөтү бүттү", cancelled: "Жокко чыгарылды", refunded: "Кайтарылды" });
-
-function message(kind, entity) {
-  const id = String(entity?._id ?? "");
-  if (!Object.hasOwn(events, kind) || !/^[a-f0-9]{24}$/i.test(id)) return null;
-  const channel = channels.includes(entity.channel) ? entity.channel : "QR";
-  const status = kind === "order.status" && orderStatuses.includes(entity.status) ? entity.status : "";
-  const updated = kind === "order.status" && Number.isFinite(+new Date(entity.updatedAt)) ? +new Date(entity.updatedAt) : "";
-  const revision = kind === "courier.assigned" && Number.isSafeInteger(entity.deliveryRevision) ? entity.deliveryRevision : "";
-  const table = Number.isSafeInteger(entity.tableNumber) && entity.tableNumber > 0 ? entity.tableNumber : null;
-  const orderEvent = /^(order|courier|payment)\./.test(kind);
-  const context = orderEvent ? channel : "";
-  const payment = entity.payment;
-  const method = payment?.provider ?? entity.paymentMethod;
-  const paymentStatus = payment ? effectiveStatus(payment, entity.status) : entity.paymentStatus;
-  const amount = payment?.amount ?? (Number.isFinite(entity.totalAmount) ? Math.round(entity.totalAmount * 100) : undefined);
-  const demo = Object.hasOwn(providers, method) && providers[method].demo;
-  const details = orderEvent ? [
-    "Заказ түрү: " + ({ pickup: "Pickup", delivery: "Delivery", QR: "QR" })[context],
-    Number.isSafeInteger(amount) && amount >= 0 ? "Жалпы сумма: " + (amount / 100).toFixed(2) + " KGS" : "",
-    Object.hasOwn(paymentNames, method) ? "Төлөм ыкмасы: " + paymentNames[method] + (demo ? " · DEMO" : "") : "",
-    statuses.includes(paymentStatus) ? "Төлөм статусу: " + paymentStatuses[paymentStatus] : "",
-    orderStatuses.includes(entity.status) ? "Заказ статусу: " + orderStatusNames[entity.status] : "",
-  ] : [];
-  const items = kind === "order.new" && Array.isArray(entity.items) ? entity.items : [];
-  const dishes = items.slice(0, 15).map(itemLine).filter(Boolean);
-  const reservationTime = new Date(entity.startsAt ?? NaN);
-  const reservation = kind.startsWith("reservation.") ? [
-    Number.isFinite(+reservationTime) ? "Брондоо убактысы: " + timestamp.format(reservationTime) : "",
-    Number.isSafeInteger(entity.guestCount) && entity.guestCount > 0 ? "Коноктор: " + entity.guestCount : "",
-  ] : [];
-  const at = new Date(entity.updatedAt ?? entity.createdAt ?? Date.now());
-  return {
-    key: [kind, id, status, updated, revision].join(":"),
-    kind, entityId: id, demo,
-    text: [
-      "[STAGING] " + events[kind],
-      (orderEvent ? "Заказ №" : "#") + id.slice(-6).toUpperCase(),
-      table ? "Стол: " + table : "",
-      ...details,
-      ...reservation,
-      "Бишкек убактысы: " + timestamp.format(Number.isFinite(+at) ? at : new Date()),
-    ].filter(Boolean).join("\n") + (dishes.length ? "\n\nТамактар\n" + dishes.join("\n") + (items.length > 15 ? "\n…" : "") : ""),
-  };
-}
 
 const collection = () => mongoose.connection.collection("smartTelegramEvents");
 const throttleCollection = () => mongoose.connection.collection("smartTelegramThrottle");
@@ -105,6 +39,7 @@ async function publish(kind, entity) {
     const now = new Date();
     await collection().insertOne({
       _id: event.key, kind: event.kind, entityId: event.entityId, text: event.text, demo: event.demo,
+      channel: event.channel, orderStatus: event.orderStatus, formatVersion,
       state: "queued", attempts: 0, createdAt: now, updatedAt: now, nextAttemptAt: now,
     });
   } catch (error) {
@@ -136,6 +71,7 @@ async function processQueue() {
     await queue.updateOne({ _id: event._id, state: "sending", lease }, {
       $set: { state: retry ? "retrying" : result.state, updatedAt,
         ...(result.reason && { reason: result.reason }),
+        ...(result.state === "sent" && { sentAt: updatedAt }),
         ...(retry && { nextAttemptAt: new Date(+updatedAt + result.retryMs) }) },
       $unset: { lease: "", leaseUntil: "", ...(!retry && { nextAttemptAt: "" }), ...(!result.reason && { reason: "" }) },
     });
@@ -168,7 +104,7 @@ async function start() {
   return () => clearInterval(timer);
 }
 
-async function list(page, issuesOnly, { kind, state, from, to } = {}) {
+async function list(page, issuesOnly, { kind, state, from, to, search, preview } = {}) {
   const conditions = [];
   if (issuesOnly) conditions.push({ $or: [{ state: { $in: ["retrying", "failed", "unknown"] } }, { state: { $exists: false } }] });
   if (typeof kind === "string" && Object.hasOwn(events, kind)) conditions.push({ kind });
@@ -178,17 +114,33 @@ async function list(page, issuesOnly, { kind, state, from, to } = {}) {
     ...(from && { $gte: new Date(from + "T00:00:00+06:00") }),
     ...(to && { $lt: new Date(Date.parse(to + "T00:00:00+06:00") + 86400000) }),
   } });
+  if (typeof search === "string" && search.trim()) {
+    const id = search.trim().replace(/^(?:#|№)\s*/, "").toLowerCase();
+    conditions.push(/^[0-9a-f]{1,24}$/.test(id) ? {
+      kind: /^(order|courier|payment)\./,
+      entityId: id.length === 24 ? id : new RegExp(id + "$", "i"),
+    } : { _id: { $in: [] } });
+  }
   const filter = conditions.length ? { $and: conditions } : {};
   const queue = collection();
   const [rows, totals] = await Promise.all([
     queue.find(filter, { projection: {
-      kind: 1, entityId: 1, demo: 1, state: 1, attempts: 1, reason: 1, createdAt: 1, updatedAt: 1, nextAttemptAt: 1,
+      kind: 1, entityId: 1, demo: 1, state: 1, attempts: 1, reason: 1,
+      createdAt: 1, updatedAt: 1, nextAttemptAt: 1, sentAt: 1, channel: 1, orderStatus: 1,
+      ...(preview && { text: 1, formatVersion: 1 }),
     } }).sort({ createdAt: -1, _id: -1 }).skip(page * 50).limit(51).toArray(),
     queue.aggregate([{ $group: {
       _id: { $ifNull: ["$state", "unknown"] }, count: { $sum: 1 }, attempts: { $sum: "$attempts" },
     } }]).toArray(),
   ]);
-  return { notifications: rows.slice(0, 50).map(row => ({ ...row, state: row.state ?? "unknown" })), totals, next: rows.length > 50 };
+  const notifications = rows.slice(0, 50).map(({ text, formatVersion: version, ...row }) => ({
+    ...row,
+    state: row.state ?? "unknown",
+    ...(row.state === "sent" && { sentAt: row.sentAt ?? row.updatedAt }),
+    ...(preview && row.state === "sent" && version === formatVersion && typeof text === "string" &&
+      text.length <= 4096 && text.startsWith("[STAGING] ") && { preview: text }),
+  }));
+  return { notifications, totals, next: rows.length > 50 };
 }
 
 module.exports = { enabled, message, publish, processQueue, start, list };
