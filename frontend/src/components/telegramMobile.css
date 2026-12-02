@@ -1,0 +1,73 @@
+.cafe-customer.telegram-mobile {
+  --telegram-nav-height: 65px;
+  --mini-top: calc(max(env(safe-area-inset-top, 0px), var(--tg-safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px));
+  --mini-right: calc(max(env(safe-area-inset-right, 0px), var(--tg-safe-area-inset-right, 0px)) + var(--tg-content-safe-area-inset-right, 0px));
+  --mini-bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px)) + var(--tg-content-safe-area-inset-bottom, 0px));
+  --mini-left: calc(max(env(safe-area-inset-left, 0px), var(--tg-safe-area-inset-left, 0px)) + var(--tg-content-safe-area-inset-left, 0px));
+  min-height: var(--tg-viewport-stable-height, 100dvh);
+  padding: var(--mini-top) var(--mini-right) calc(var(--telegram-nav-height) + var(--mini-bottom)) var(--mini-left);
+}
+.telegram-mobile .telegram-mobile-view { min-width: 0; }
+.telegram-mobile .telegram-mobile-view .cafe-customer { min-height: 0; padding: 0; }
+.telegram-mobile .telegram-mobile-view :is(.cafe-header, .cafe-result-header, .cafe-mobile-cart) { display: none; }
+.telegram-mobile .telegram-mobile-header {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 62px; max-width: 760px; margin: auto; padding: 8px 14px;
+  border-bottom: 1px solid var(--cafe-border);
+}
+.telegram-mobile .telegram-mobile-header .cafe-brand small { display: none; }
+.telegram-mobile .telegram-mobile-offers-link {
+  color: var(--cafe-green); padding: 10px 12px; border-radius: 999px;
+  background: var(--cafe-soft); font-size: 12px; font-weight: 650;
+}
+.telegram-mobile .telegram-mobile-nav {
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: stretch;
+  position: fixed; inset: auto 0 0; z-index: 75; min-height: calc(var(--telegram-nav-height) + var(--mini-bottom));
+  padding: 5px calc(4px + var(--mini-right)) calc(5px + var(--mini-bottom)) calc(4px + var(--mini-left));
+  background: var(--cafe-panel); border-top: 1px solid var(--cafe-border);
+}
+.telegram-mobile .telegram-mobile-nav > * {
+  display: flex; position: relative; flex-direction: column; justify-content: center; align-items: center;
+  gap: 4px; min-width: 0; min-height: 50px; margin: 0 2px; padding: 4px 1px; border-radius: 11px;
+  color: var(--cafe-muted); text-align: center; font-size: clamp(9px, 2.65vw, 12px);
+  line-height: 1.2; font-weight: 650; text-decoration: none; overflow-wrap: anywhere;
+}
+.telegram-mobile .telegram-mobile-nav [aria-current="page"] { color: var(--cafe-green); background: var(--cafe-soft); }
+.telegram-mobile .telegram-mobile-nav-disabled { opacity: .55; }
+.telegram-mobile .telegram-mobile-nav sup {
+  position: absolute; top: 3px; left: 58%; min-width: 17px; padding: 2px 4px; border-radius: 12px;
+  background: var(--cafe-green); color: var(--cafe-on-accent); font-size: 9px; line-height: 1;
+}
+.telegram-mobile .cafe-menu-layout {
+  display: block; width: 100%; max-width: 760px; padding: 0 12px;
+}
+.telegram-mobile .cafe-menu-main { min-width: 0; }
+.telegram-mobile .cafe-welcome { padding: 18px 0; }
+.telegram-mobile .cafe-welcome h1 { font-size: clamp(28px, 9vw, 46px); }
+.telegram-mobile .cafe-categories { display: flex; width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; }
+.telegram-mobile .cafe-categories button { flex: 0 0 auto; }
+.telegram-mobile .cafe-products { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.telegram-mobile .telegram-mobile-promo {
+  display: flex; flex-direction: column; justify-content: end; align-items: flex-start; gap: 8px;
+  min-height: 152px; margin: 12px 0; padding: 14px; overflow: hidden; border-radius: 16px;
+  color: #faf8f3;
+  background: linear-gradient(90deg, #0b221af5 0%, #0b221ace 45%, #0b221a26 100%),
+    url("/images/telegram-welcome.jpg") right 56% / 178% auto no-repeat #10291d;
+}
+.telegram-mobile .telegram-mobile-promo h1 { max-width: 68%; font: 400 clamp(24px, 7vw, 42px)/1.08 Georgia, serif; margin: 0; }
+.telegram-mobile .telegram-mobile-promo a {
+  color: #10291d; background: #faf8f3; border-radius: 9px; padding: 8px 10px; font-weight: 650; font-size: 12px;
+}
+.telegram-mobile .telegram-mobile-shortcuts { display: flex; flex-wrap: wrap; gap: 8px; }
+.telegram-mobile .telegram-mobile-shortcuts > a { min-height: 44px; padding: 8px 11px; white-space: normal; }
+.telegram-mobile .telegram-mobile-table { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 12px; }
+.telegram-mobile .cafe-telegram-content, .telegram-mobile .cafe-result-main { padding: 18px 12px; }
+.telegram-mobile .cafe-result-card { padding: 20px 12px; overflow-wrap: anywhere; }
+.telegram-mobile .cafe-footer { padding: 22px 12px; }
+.telegram-mobile .cafe-cart:not(.is-open) { display: none; }
+.telegram-mobile .cafe-cart.is-open {
+  display: flex; position: fixed; inset: auto var(--mini-right) 0 var(--mini-left); margin: 0;
+  max-height: calc(var(--tg-viewport-height, 100dvh) - var(--mini-top) - 8px);
+  padding: 16px 12px calc(16px + var(--mini-bottom)); overscroll-behavior: contain;
+}
+.telegram-mobile .telegram-mobile-profile .cafe-preferences { display: flex; margin: 16px 0; }

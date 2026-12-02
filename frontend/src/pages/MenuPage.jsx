@@ -22,6 +22,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useParams, useLocation } from "react-router-dom";
 import CategoryTabs from "../components/CategoryTabs";
 import CartDrawer from "../components/CartDrawer";
+import { TelegramCheckoutLinks, TelegramOffersBanner, useTelegramCart } from "../components/TelegramMobileLayout";
 import ProductCard from "../components/ProductCard";
 import { CafeBrand, CafeEmpty, CafeIcon, CafePreferences } from "../components/CustomerUI";
 import { demoPaymentPath, manualPaymentsEnabled, paymentsEnabled } from "../config/payments";
@@ -41,15 +42,18 @@ export default function MenuPage({ pickup = false, delivery = false, browse = fa
       tableId
     } = useParams(),
     navigate = useNavigate();
+  const telegramCart = useTelegramCart();
   const [products, setProducts] = useState([]),
     [search, setSearch] = useState(""),
     [activeCategory, setActiveCategory] = useState("");
-  const [cartItems, setCartItems] = useState([]),
-    [note, setNote] = useState(""),
+  const [localItems, setLocalItems] = useState([]);
+  const cartItems = telegramCart?.items ?? localItems;
+  const setCartItems = telegramCart?.setItems ?? setLocalItems;
+  const [note, setNote] = useState(""),
     [orderType, setOrderType] = useState("takeaway"),
     [paymentMethod, setPaymentMethod] = useState("cash");
   const [loading, setLoading] = useState(false),
-    [cartOpen, setCartOpen] = useState(false),
+    [localCartOpen, setCartOpen] = useState(false),
     [menuLoading, setMenuLoading] = useState(true),
     [menuError, setMenuError] = useState(""),
     [orderError, setOrderError] = useState(""),
@@ -66,6 +70,7 @@ export default function MenuPage({ pickup = false, delivery = false, browse = fa
   const deliveryKey = useRef(null);
   const remoteOrder = pickup || delivery;
   const location = useLocation();
+  const cartOpen = telegramCart?.cartOpen ?? localCartOpen;
   const menuPath = browse ? location.pathname : delivery ? "/delivery" : pickup ? "/pickup" : "/table/" + tableId;
   const preview = !browse && !remoteOrder && isMenu15Preview(location.search, import.meta.env.DEV, window.location.hostname);
   const paymentOptionsLoader = useCallback(manualPaymentsEnabled ? () => paymentRequest("/options") : async () => null, []);
@@ -124,7 +129,13 @@ export default function MenuPage({ pickup = false, delivery = false, browse = fa
   const filteredProducts = useMemo(() => products.filter(product => (!activeCategory || product.category === activeCategory) && [product.name, localizedField(product, "name", language)].some(name => name?.toLowerCase().includes(search.toLowerCase()))), [products, activeCategory, search, language]);
   const totalAmount = useMemo(() => cartItems.reduce((sum, item) => sum + item.price * item.qty, 0), [cartItems]);
   const count = cartItems.reduce((sum, item) => sum + item.qty, 0);
-  const closeCart = useCallback(() => setCartOpen(false), []);
+  const closeCart = useCallback(() => {
+    if (telegramCart) {
+      const search = new URLSearchParams(location.search);
+      search.delete("cart");
+      navigate({ pathname: location.pathname, search: search.toString() }, { replace: true });
+    } else setCartOpen(false);
+  }, [Boolean(telegramCart), location.pathname, location.search, navigate]);
   const add = (product, selectedOptions = {}) => {
     setCartItems(previous => [...previous, {
       _id: product._id + "-" + Date.now() + "-" + Math.random(),
@@ -190,6 +201,7 @@ export default function MenuPage({ pickup = false, delivery = false, browse = fa
         setCustomerOrderValue("order_token_" + order._id, orderToken);
         setCustomerOrderValue("lastDeliveryOrderId", order._id);
         sessionStorage.removeItem("cafe_delivery_request");
+        if (telegramCart) setCartItems([]);
         navigate(checkoutDestination(order._id, "/delivery/order/"));
         return;
       }
@@ -206,6 +218,7 @@ export default function MenuPage({ pickup = false, delivery = false, browse = fa
         setCustomerOrderValue("lastPickupOrderId", order._id);
         sessionStorage.removeItem("cafe_pickup_request");
         pickupKey.current = null;
+        if (telegramCart) setCartItems([]);
         navigate(checkoutDestination(order._id, "/my-order/"));
         return;
       }
@@ -221,6 +234,7 @@ export default function MenuPage({ pickup = false, delivery = false, browse = fa
       setCustomerOrderValue("lastOrderId", order._id);
       setCustomerOrderValue("lastOrderTable", String(Number(tableId)));
       setCartOpen(false);
+      if (telegramCart) setCartItems([]);
       if (paymentsEnabled) {
         setCartItems([]);
         setNote("");
@@ -267,9 +281,17 @@ export default function MenuPage({ pickup = false, delivery = false, browse = fa
   if (preview && mockCheckout) return <PreviewCheckoutResult checkout={mockCheckout} onBack={() => { setMockCheckout(null); setCartOpen(true); }} />;
   return <div className="cafe-customer" lang={language} data-theme={theme}><header className="cafe-header"><Link to={menuPath} aria-label={t("Кафенин менюсу")}><CafeBrand /></Link><CafePreferences /><div className="cafe-header-actions">{customerTelegramEnabled && (telegramLaunch() || location.pathname === "/telegram") && <><Link className="cafe-button cafe-button-quiet" to="/telegram/orders">Менин заказдарым</Link><Link className="cafe-button cafe-button-quiet" to="/telegram/offers">Акциялар</Link></>}{reservationsEnabled && !preview && <Link className="cafe-button cafe-button-quiet" to="/reservation">{reservationLabel(language, "title")}</Link>}{deliveryEnabled && !remoteOrder && !preview && <Link className="cafe-button cafe-button-quiet" to="/delivery">{deliveryLabel(language, "delivery")}</Link>}{pickupEnabled && !remoteOrder && !preview && <Link className="cafe-button cafe-button-quiet" to="/pickup">{pickupLabel(language, "title")}</Link>}{!browse && !remoteOrder && <><span className="cafe-table-badge">{t("Стол №{number}", {
             number: Number(tableId)
-          })}</span><button className="cafe-button cafe-button-quiet" aria-label={t("Официант чакыруу")} onClick={callWaiter} disabled={calling || preview}><CafeIcon name="bell" /><span>{calling ? t("Чакырылууда…") : t("Официант")}</span></button></>}{!browse && !telegramLaunch() && lastOrder && !preview && <Link className="cafe-icon-button" aria-label={t("Менин заказым")} title={t("Менин заказым")} to={(delivery ? "/delivery/order/" : "/my-order/") + lastOrder}><CafeIcon name="bag" /></Link>}</div></header>{preview && <section className="cafe-preview-notice" role="status"><strong>{t("15 товар · Алдын ала көрүнүш")}</strong><p>{t("Котормолор сунуш катары көрсөтүлөт. Бул режимде заказ жөнөтүү жана официант чакыруу жабык. Калган товарлар өчүрүлгөн жок.")}</p></section>}<main className={browse ? "cafe-menu-layout cafe-menu-browse" : "cafe-menu-layout"}><section className="cafe-menu-main"><div className="cafe-welcome"><span className="cafe-eyebrow">{t("КОШ КЕЛИҢИЗ · МЕНЮ")}</span><h1>{t("Жакшы даам.")}<br /><em>{t("Жылуу маанай.")}</em></h1><p>{t("Сүйүктүү даамыңызды тандаңыз.")}<br />{delivery ? deliveryLabel(language, "lead") : pickup ? pickupLabel(language, "lead") : browse ? null : t("Заказды түз эле столуңуздан бериңиз.")}</p><span className="cafe-welcome-line" /></div><div className="cafe-menu-controls"><label className="cafe-search"><CafeIcon name="search" /><input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder={t("Бүгүн эмнеден даам татасыз?")} aria-label={t("Менюдан издөө")} /></label><CategoryTabs categories={categories} activeCategory={activeCategory} onSelect={setActiveCategory} labelFor={category => localizedField(products.find(product => product.category === category), "category", language) || category} /></div>{notice && <div className="cafe-notice" role="status"><span>{t(notice)}</span><button aria-label={t("Билдирүүнү жабуу")} onClick={() => setNotice("")}><CafeIcon name="close" size={16} /></button></div>}<div className="cafe-section-title"><h2>{activeCategory ? localizedField(products.find(product => product.category === activeCategory), "category", language) || activeCategory : t("Биздин меню")}</h2>{!menuLoading && !menuError && <span>{t("{count} сунуш", {
+          })}</span><button className="cafe-button cafe-button-quiet" aria-label={t("Официант чакыруу")} onClick={callWaiter} disabled={calling || preview}><CafeIcon name="bell" /><span>{calling ? t("Чакырылууда…") : t("Официант")}</span></button></>}{!browse && !telegramLaunch() && lastOrder && !preview && <Link className="cafe-icon-button" aria-label={t("Менин заказым")} title={t("Менин заказым")} to={(delivery ? "/delivery/order/" : "/my-order/") + lastOrder}><CafeIcon name="bag" /></Link>}</div></header>{preview && <section className="cafe-preview-notice" role="status"><strong>{t("15 товар · Алдын ала көрүнүш")}</strong><p>{t("Котормолор сунуш катары көрсөтүлөт. Бул режимде заказ жөнөтүү жана официант чакыруу жабык. Калган товарлар өчүрүлгөн жок.")}</p></section>}<main className={browse ? "cafe-menu-layout cafe-menu-browse" : "cafe-menu-layout"}><section className="cafe-menu-main">
+      {telegramCart && browse && <><TelegramOffersBanner /><TelegramCheckoutLinks /></>}
+      {telegramCart && !browse && !remoteOrder && <div className="telegram-mobile-table">
+        <span className="cafe-table-badge">{t("Стол №{number}", { number: Number(tableId) })}</span>
+        <button className="cafe-button cafe-button-outline" onClick={callWaiter} disabled={calling || preview}>
+          <CafeIcon name="bell" />{calling ? t("Чакырылууда…") : t("Официант чакыруу")}
+        </button>
+      </div>}
+      {(!telegramCart || !browse) && <div className="cafe-welcome"><span className="cafe-eyebrow">{t("КОШ КЕЛИҢИЗ · МЕНЮ")}</span><h1>{t("Жакшы даам.")}<br /><em>{t("Жылуу маанай.")}</em></h1><p>{t("Сүйүктүү даамыңызды тандаңыз.")}<br />{delivery ? deliveryLabel(language, "lead") : pickup ? pickupLabel(language, "lead") : browse ? null : t("Заказды түз эле столуңуздан бериңиз.")}</p><span className="cafe-welcome-line" /></div>}<div className="cafe-menu-controls"><label className="cafe-search"><CafeIcon name="search" /><input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder={t("Бүгүн эмнеден даам татасыз?")} aria-label={t("Менюдан издөө")} /></label><CategoryTabs categories={categories} activeCategory={activeCategory} onSelect={setActiveCategory} labelFor={category => localizedField(products.find(product => product.category === category), "category", language) || category} /></div>{notice && <div className="cafe-notice" role="status"><span>{t(notice)}</span><button aria-label={t("Билдирүүнү жабуу")} onClick={() => setNotice("")}><CafeIcon name="close" size={16} /></button></div>}<div className="cafe-section-title"><h2>{activeCategory ? localizedField(products.find(product => product.category === activeCategory), "category", language) || activeCategory : t("Биздин меню")}</h2>{!menuLoading && !menuError && <span>{t("{count} сунуш", {
               count: filteredProducts.length
-            })}</span>}</div>{menuLoading ? <div className="cafe-menu-loading" role="status"><span className="cafe-spinner" />{t("Меню даярдалууда…")}</div> : menuError ? <div className="cafe-error-panel" role="alert"><CafeEmpty title={t("Меню ачылган жок")} detail={t(menuError)} icon="cup" /><button className="cafe-button cafe-button-primary" onClick={loadProducts}>{t("Кайра аракет кылуу")}</button></div> : filteredProducts.length ? <div className="cafe-products">{filteredProducts.map(product => <ProductCard key={(preview ? "preview-" : "menu-") + product._id} preview={preview} defaultOptions={product.previewOptions || product.menuOptions} product={product} onAdd={browse ? undefined : add} isFavorite={favorites.includes(product._id)} onToggleFavorite={toggleFavorite} />)}</div> : <CafeEmpty title={search || activeCategory ? t("Даам табылган жок") : t("Меню азырынча бош")} detail={search || activeCategory ? t("Башка сөз менен издеп же категорияны алмаштырып көрүңүз.") : t("Сураныч, официанттан меню тууралуу тактап алыңыз.")} icon="plate" />}</section>{!browse && <CartDrawer deliveryFields={delivery ? <DeliveryFields value={deliveryDetails} onChange={setDeliveryDetails}
+            })}</span>}</div>{menuLoading ? <div className="cafe-menu-loading" role="status"><span className="cafe-spinner" />{t("Меню даярдалууда…")}</div> : menuError ? <div className="cafe-error-panel" role="alert"><CafeEmpty title={t("Меню ачылган жок")} detail={t(menuError)} icon="cup" /><button className="cafe-button cafe-button-primary" onClick={loadProducts}>{t("Кайра аракет кылуу")}</button></div> : filteredProducts.length ? <div className="cafe-products">{filteredProducts.map(product => <ProductCard key={(preview ? "preview-" : "menu-") + product._id} preview={preview} defaultOptions={product.previewOptions || product.menuOptions} product={product} onAdd={browse && !telegramCart ? undefined : add} isFavorite={favorites.includes(product._id)} onToggleFavorite={toggleFavorite} />)}</div> : <CafeEmpty title={search || activeCategory ? t("Даам табылган жок") : t("Меню азырынча бош")} detail={search || activeCategory ? t("Башка сөз менен издеп же категорияны алмаштырып көрүңүз.") : t("Сураныч, официанттан меню тууралуу тактап алыңыз.")} icon="plate" />}</section>{(!browse || telegramCart) && <CartDrawer forceDrawer={Boolean(telegramCart)} checkoutChoices={browse ? <TelegramCheckoutLinks cart /> : null} deliveryFields={delivery ? <DeliveryFields value={deliveryDetails} onChange={setDeliveryDetails}
           zone={deliveryZone} quote={deliveryQuote} quoteError={deliveryQuoteError} subtotal={totalAmount} /> : null} pickup={pickupDetails} onPickupChange={setPickupDetails} cartItems={cartItems} note={note} setNote={setNote} onIncrease={id => setCartItems(items => items.map(item => item._id === id ? {
         ...item,
         qty: item.qty + 1

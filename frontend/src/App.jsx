@@ -4,6 +4,7 @@ import NotificationCenter from "./components/NotificationCenter";
 import React, { useEffect } from "react";
 import { customerTelegramEnabled, loadTelegram, telegramLaunch } from "./services/customerTelegram";
 import { TelegramCustomer } from "./pages/TelegramCustomer";
+import { TelegramMobileLayout, TelegramProfile } from "./components/TelegramMobileLayout";
 import AdminTelegramMarketing from "./pages/AdminTelegramMarketing";
 import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 
@@ -63,13 +64,14 @@ export default function App() {
     };
   }, []);
   return (
-    <><NotificationCenter /><Routes>
+    <><NotificationCenter /><TelegramMobileLayout><Routes>
       <Route path="/" element={<MenuPage key="restaurant-menu" browse />} />
       <Route path="/table/:tableId" element={<TableMenu />} />
       {customerTelegramEnabled && <>
         <Route path="/telegram" element={<MenuPage key="telegram-menu" browse />} />
         <Route path="/telegram/orders" element={<TelegramCustomer />} />
         <Route path="/telegram/offers" element={<TelegramCustomer offers />} />
+        <Route path="/telegram/profile" element={telegramLaunch() ? <TelegramProfile /> : <Navigate to="/telegram" replace />} />
         <Route path="/admin/telegram-marketing" element={<RequireAdmin><AdminTelegramMarketing /></RequireAdmin>} />
       </>}
       {deliveryEnabled && <Route path="/delivery" element={<MenuPage key="delivery-menu" delivery />} />}
@@ -143,6 +145,6 @@ export default function App() {
           </RequireAdmin>
         }
       />
-    </Routes></>
+    </Routes></TelegramMobileLayout></>
   );
 }
