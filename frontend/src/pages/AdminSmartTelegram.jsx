@@ -1,21 +1,36 @@
 import React, { useCallback, useState } from "react";
 import AdminLayout from "../components/AdminLayout";
+import { DashboardDialog, DashboardMetrics, DashboardPages, DashboardSelect, DashboardSkeleton } from "../components/DashboardControls";
 import { API } from "../config/connections";
 import { authHeaders } from "../services/api";
 import useCustomerPreferences from "../i18n/useCustomerPreferences";
+import { dashboardLabel } from "../i18n/dashboard";
 import { paymentLabel } from "../i18n/payments";
 import { smartTelegramLabel } from "../i18n/smartTelegram";
 import useAdminAuth from "./useAdminAuth";
 import useDeliveryData from "./useDeliveryData";
 
+const kinds = [
+  "order.new", "order.status", "reservation.new", "reservation.confirmed", "reservation.cancelled", "waiter.called",
+  "payment.review", "payment.paid", "payment.rejected", "courier.assigned", "courier.en_route", "courier.delivered",
+];
+const states = ["queued", "sending", "retrying", "sent", "failed", "unknown"];
+const initialFilters = { issues: false, kind: "", state: "", from: "", to: "" };
+
 export default function AdminSmartTelegram() {
   const { loading } = useAdminAuth();
   const { language } = useCustomerPreferences();
   const t = key => smartTelegramLabel(language, key);
+  const d = key => dashboardLabel(language, key);
+  const p = key => paymentLabel(language, key);
   const [page, setPage] = useState(0);
-  const [issues, setIssues] = useState(false);
+  const [filters, setFilters] = useState(initialFilters);
+  const [selected, setSelected] = useState(null);
+  const set = (key, value) => { setFilters(current => ({ ...current, [key]: value })); setPage(0); };
   const query = useCallback(async () => {
-    const response = await fetch(API + "/smart-telegram/admin?page=" + page + "&issues=" + issues, {
+    const params = new URLSearchParams({ page, issues: filters.issues });
+    for (const key of ["kind", "state", "from", "to"]) if (filters[key]) params.set(key, filters[key]);
+    const response = await fetch(API + "/smart-telegram/admin?" + params, {
       headers: authHeaders(), cache: "no-store", redirect: "error",
     });
     if (!response.ok) {
@@ -24,32 +39,58 @@ export default function AdminSmartTelegram() {
       throw error;
     }
     return response.json();
-  }, [page, issues]);
-  const { data, error } = useDeliveryData(query, !loading);
-  const formatDate = value => new Intl.DateTimeFormat(language, {
-    dateStyle: "short", timeStyle: "short", timeZone: "Asia/Bishkek",
-  }).format(new Date(value));
-
-  return <AdminLayout title="Telegram">
-    {error && <p className="pos-alert" role="alert">{t("error")}</p>}
-    <section className="pos-panel">
-      <label className="pos-field"><input type="checkbox" checked={issues} onChange={event => {
-        setIssues(event.target.checked);
-        setPage(0);
-      }} /> {t("issues")}</label>
-      {data?.notifications.map(entry => <article className="pos-product-row" key={entry._id}>
-        <div className="pos-product-info">
-          <strong>{t(entry.kind || "unknown")}{entry.entityId && " · #" + entry.entityId.slice(-8)}{entry.demo && " · DEMO"}</strong>
-          <p>{t(entry.state)} · {formatDate(entry.updatedAt || entry.createdAt)}</p>
-          <p>{t("attempts")} · {entry.attempts ?? "—"}{entry.reason && entry.reason !== "unconfirmed" && " · " + t(entry.reason)}</p>
-          {entry.state === "retrying" && entry.nextAttemptAt && <p>{t("nextAttempt")} · {formatDate(entry.nextAttemptAt)}</p>}
+  }, [page, filters]);
+  const { data, error, load } = useDeliveryData(query, !loading);
+  const time = new Intl.DateTimeFormat(language, { dateStyle: "short", timeStyle: "short", timeZone: "Asia/Bishkek" });
+  const formatDate = value => value && Number.isFinite(+new Date(value)) ? time.format(new Date(value)) : "—";
+  const totals = data?.totals ?? [];
+  const count = (...states) => totals.filter(bucket => !states.length || states.includes(bucket._id)).reduce((sum, bucket) => sum + bucket.count, 0);
+  const options = keys => [["", d("all")], ...keys.map(key => [key, t(key)])];
+  return <AdminLayout title="SMART TELEGRAM">
+    <div className="smart-dashboard">
+      {error && <div className="pos-alert smart-toolbar" role="alert">{t("error")}
+        <button className="pos-button pos-button--quiet" onClick={load}>{d("refresh")}</button>
+      </div>}
+      {!data && !error && <DashboardSkeleton label={d("telegramLoading")} />}
+      {data && <DashboardMetrics metrics={[
+        { label: d("total"), value: count() },
+        { label: t("sent"), value: count("sent"), tone: "paid" },
+        { label: d("waiting"), value: count("queued", "sending", "retrying"), tone: "pending" },
+        { label: d("errors"), value: count("failed", "unknown"), tone: "failed" },
+        { label: t("attempts"), value: totals.reduce((sum, bucket) => sum + bucket.attempts, 0) },
+      ]} />}
+      {!loading && <section className="pos-panel">
+        <h2>{p("history")}</h2>
+        <div className="smart-controls">
+          <DashboardSelect label={d("event")} value={filters.kind} onChange={value => set("kind", value)} options={options(kinds)} />
+          <DashboardSelect label={p("status")} value={filters.state} onChange={value => set("state", value)} options={options(states)} />
+          <label className="pos-field">{d("from")}<input type="date" max={filters.to || undefined} value={filters.from}
+            onChange={event => set("from", event.target.value)} /></label>
+          <label className="pos-field">{d("to")}<input type="date" min={filters.from || undefined} value={filters.to}
+            onChange={event => set("to", event.target.value)} /></label>
         </div>
-      </article>)}
-      {data && !data.notifications.length && <p>{t("empty")}</p>}
-      <div className="pos-row-actions">
-        <button className="pos-button pos-button--quiet" disabled={!page} onClick={() => setPage(page - 1)}>{paymentLabel(language, "previous")}</button>
-        <button className="pos-button pos-button--quiet" disabled={!data?.next} onClick={() => setPage(page + 1)}>{paymentLabel(language, "next")}</button>
-      </div>
-    </section>
+        <label><input type="checkbox" checked={filters.issues} onChange={event => set("issues", event.target.checked)} /> {t("issues")}</label>
+        {data?.notifications.map(entry => <article className="pos-product-row smart-toolbar" key={entry._id}>
+          <div className="pos-product-info">
+            <strong>{t(entry.kind || "unknown")}{entry.entityId && " · #" + entry.entityId.slice(-8)}{entry.demo && " · DEMO"}</strong>
+            <p><span className="smart-badge" data-tone={entry.state}>{t(entry.state)}</span> · {formatDate(entry.updatedAt || entry.createdAt)}</p>
+          </div>
+          <button className="pos-button pos-button--quiet" onClick={() => setSelected(entry)}>{d("details")}</button>
+        </article>)}
+        {data && !data.notifications.length && <p>{t("empty")}</p>}
+        <DashboardPages page={page} next={data?.next} setPage={setPage} label={p} />
+      </section>}
+      {selected && <DashboardDialog title={t(selected.kind || "unknown")} closeLabel={d("close")} onClose={() => setSelected(null)}>
+        <dl className="smart-fields">
+          <dt>{d("event")}</dt><dd>{t(selected.kind || "unknown")}{selected.entityId && " · #" + selected.entityId.slice(-8)}</dd>
+          <dt>{p("status")}</dt><dd>{t(selected.state)}{selected.demo && " · DEMO"}</dd>
+          <dt>{t("attempts")}</dt><dd>{selected.attempts ?? "—"}</dd>
+          <dt>{d("created")}</dt><dd>{formatDate(selected.createdAt)}</dd>
+          <dt>{d("updated")}</dt><dd>{formatDate(selected.updatedAt)}</dd>
+          {selected.reason && <><dt>{d("details")}</dt><dd>{t(selected.reason === "unconfirmed" ? "unknown" : selected.reason)}</dd></>}
+          {selected.nextAttemptAt && <><dt>{t("nextAttempt")}</dt><dd>{formatDate(selected.nextAttemptAt)}</dd></>}
+        </dl>
+      </DashboardDialog>}
+    </div>
   </AdminLayout>;
 }

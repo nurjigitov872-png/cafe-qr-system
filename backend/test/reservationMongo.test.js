@@ -677,7 +677,8 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
         assert.match(sent[0].text, /^\[STAGING\]/);
         assert.doesNotMatch(sent[0].text, /PRIVATE/);
         assert.ok(sent[0].text.includes("Заказ №" + id.slice(-6).toUpperCase()));
-        assert.match(sent[0].text, /MBANK · DEMO · 90\.00 KGS · Күтүүдө/);
+        assert.match(sent[0].text, /Жалпы сумма: 90\.00 KGS\nТөлөм ыкмасы: MBANK · DEMO\nТөлөм статусу: Күтүүдө/);
+        assert.match(sent[0].text, /Бишкек убактысы: .+\n\nТамактар\n• .+ × \d+/);
         assert.equal(sent[0].chat_id, env.SMART_TELEGRAM_CHAT_ID);
         assert.ok(await Order.exists({ _id: id }));
         assert.equal((await call("/orders/" + id, "GET", null, receipt.orderToken)).status, 200);
@@ -699,6 +700,16 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
         assert.equal(unknown.text, undefined);
         assert.equal(unknown.chat_id, undefined);
         assert.equal(unknown.lease, undefined);
+        const report = await (await call(adminPath + "?kind=order.new&state=unknown", "GET", null, stagingAdmin)).json();
+        assert.deepEqual(report.notifications.map(row => row._id), [unknown._id]);
+        assert.ok(report.totals.some(bucket => bucket._id === "unknown" && bucket.count >= 1 && bucket.attempts >= 1));
+        assert.deepEqual(await list(adminPath + "?from=2000-01-01&to=2000-01-01"), []);
+        assert.equal((await call(adminPath + "?from=2025-02-30", "GET", null, stagingAdmin)).status, 400);
+        const longEvent = telegram.message("order.new", {
+          ...entity, items: Array.from({ length: 40 }, () => ({ name: "\n" + "🍜".repeat(100), qty: 2 })),
+        });
+        assert.ok(longEvent.text.length < 4096);
+        assert.match(longEvent.text, / × 2\n…$/);
 
         outcome = "rate_limited";
         await Promise.all([telegram.publish("courier.delivered", entity), telegram.publish("courier.delivered", entity)]);
@@ -751,7 +762,7 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
         outcome = "sent";
         await Promise.all([telegram.processQueue(), telegram.processQueue()]);
         assert.equal(sent.length, 6);
-        assert.match(sent.at(-1).text, /MBANK · DEMO · 90\.00 KGS · Төлөндү/);
+        assert.match(sent.at(-1).text, /Жалпы сумма: 90\.00 KGS\nТөлөм ыкмасы: MBANK · DEMO\nТөлөм статусу: Төлөндү/);
         assert.equal((await list(adminPath)).filter(event => event.kind === "payment.paid").length, 1);
 
         process.env.APP_ENV = "production";
@@ -874,6 +885,13 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
         assert.ok(Date.parse(audited.history[1].at) > 0);
         assert.ok(admin.totals.some(bucket => bucket._id.provider === "mbank_manual" && bucket._id.status === "paid" && !bucket.demo));
         assert.ok(admin.totals.some(bucket => bucket._id.provider === "mbank" && bucket.demo));
+        assert.ok(admin.daily.some(bucket => bucket._id.provider === "mbank_manual" && bucket.amount >= 9000 && !bucket.demo));
+        const search = new URLSearchParams({ search: paidReceipt.order._id.slice(-8), provider: "mbank", status: "paid" });
+        const filtered = await (await call("/payments/admin?" + search, "GET", null, stagingAdmin)).json();
+        assert.deepEqual(filtered.payments.map(entry => entry.id), [audited.id]);
+        assert.ok(Date.parse(filtered.payments[0].createdAt) > 0);
+        search.set("status", "review");
+        assert.deepEqual((await (await call("/payments/admin?" + search, "GET", null, stagingAdmin)).json()).payments, []);
 
         const events = mongoose.connection.collection("smartTelegramEvents");
         const entityId = paidReceipt.order._id;
@@ -883,7 +901,7 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
           if (notifications.length < 2) await new Promise(resolve => setTimeout(resolve, 20));
         }
         assert.deepEqual(notifications.map(event => event.kind).sort(), ["payment.paid", "payment.review"]);
-        assert.ok(notifications.every(event => event.text.includes("MBANK · 90.00 KGS") && !event.text.includes("BANK001")));
+        assert.ok(notifications.every(event => event.text.includes("Жалпы сумма: 90.00 KGS\nТөлөм ыкмасы: MBANK") && !event.text.includes("BANK001")));
         process.env.APP_ENV = "production";
         try { assert.equal((await call(settingsPath, "GET", null, stagingAdmin)).status, 404); }
         finally { process.env.APP_ENV = "staging"; }

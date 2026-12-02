@@ -3,7 +3,7 @@ import { paymentRequest } from "../services/payments";
 import { paymentLabel } from "../i18n/payments";
 import useCustomerPreferences from "../i18n/useCustomerPreferences";
 
-export default function PaymentQrImage({ path, orderId }) {
+export default function PaymentQrImage({ path, orderId, large = false }) {
   const { language } = useCustomerPreferences();
   const [state, setState] = useState({});
   useEffect(() => {
@@ -22,6 +22,6 @@ export default function PaymentQrImage({ path, orderId }) {
   }, [path, orderId]);
   if (state.error) return <p role="alert">{paymentLabel(language, "error")}</p>;
   if (!state.url) return <p role="status">{paymentLabel(language, "loading")}</p>;
-  return <div className="cafe-demo-qr"><img width="208" style={{ maxWidth: "100%", height: "auto", display: "block" }}
+  return <div className="cafe-demo-qr"><img width={large ? 440 : 208} className={large ? "smart-qr-large" : undefined} style={{ maxWidth: "100%", height: "auto", display: "block" }}
     alt={paymentLabel(language, "manualQr")} src={state.url} /></div>;
 }

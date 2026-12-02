@@ -7,8 +7,8 @@ const telegram = require("../utils/smartTelegram");
 const policy = require("../utils/paymentService");
 
 const router = express.Router();
-const projection = "_id channel status payment";
-const noHistory = "_id channel status payment.id payment.amount payment.currency payment.provider payment.status payment.expiresAt payment.recipient payment.qrAsset";
+const projection = "_id channel status payment createdAt";
+const noHistory = "_id channel status tableNumber createdAt updatedAt payment.id payment.amount payment.currency payment.provider payment.status payment.expiresAt payment.recipient payment.qrAsset";
 const pending = policy.activeOrders;
 const manual = "mbank_manual";
 const validId = /^[a-f0-9]{24}$/i;
@@ -23,7 +23,7 @@ function view(order, history = false) {
     demo: policy.providers[payment.provider].demo, expiresAt: payment.expiresAt,
     orderCancelled: order.status === "cancelled",
     ...(payment.provider === manual && { recipient: payment.recipient, qrAvailable: policy.manualEnabled() && status === "pending" && !!payment.qrAsset }),
-    ...(history && { history: payment.history }),
+    ...(history && { history: payment.history ?? [], createdAt: order.createdAt ?? _id.getTimestamp?.() }),
   };
 }
 
@@ -180,7 +180,7 @@ router.post("/orders/:id/report", requireManual, requireOrderAccess, handle(asyn
 router.post("/admin/:id/decision", requireManual, requireAdmin, handle(async (req, res) => {
   const order = await policy.manualDecision(Order, req.params.id, req.body, req.auth.sub).select(noHistory);
   if (!order) return res.sendStatus(409);
-  if (order.payment.status === "paid") void telegram.publish("payment.paid", order);
+  void telegram.publish(order.payment.status === "paid" ? "payment.paid" : "payment.rejected", order);
   res.json(view(order));
 }));
 
@@ -188,15 +188,54 @@ router.get("/admin", requireAdmin, handle(async (req, res) => {
   const page = Number(req.query.page ?? 0);
   if (!Number.isSafeInteger(page) || page < 0 || page > 10000) return res.sendStatus(400);
   const match = { "payment.id": { $exists: true } };
-  const [orders, totals] = await Promise.all([
-    Order.find(match).select(projection).sort({ _id: -1 }).skip(page * 50).limit(51).lean(),
-    Order.aggregate([{ $match: match }, { $group: {
+  const { provider, status, channel, sort, search } = req.query;
+  const includeSummary = req.query.summary !== "false";
+  const conditions = [];
+  if (typeof provider === "string" && Object.hasOwn(policy.providers, provider)) {
+    conditions.push({ "payment.provider": provider === "mbank" ? { $in: ["mbank", manual] } : provider });
+  }
+  if (policy.statuses.includes(status)) conditions.push({ $expr: { $eq: [effectiveStatus, status] } });
+  if (channel === "qr") conditions.push({ channel: { $nin: ["pickup", "delivery"] } });
+  if (["pickup", "delivery"].includes(channel)) conditions.push({ channel });
+  if (typeof search === "string" && search.trim()) {
+    const term = search.trim().slice(0, 80).replace(/^#/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const query = new RegExp(term, "i");
+    conditions.push({ $or: [
+      { "payment.id": query },
+      { $expr: { $regexMatch: { input: { $toString: "$_id" }, regex: query } } },
+    ] });
+  }
+  const sorts = {
+    newest: { createdAt: -1, _id: -1 }, oldest: { createdAt: 1, _id: 1 },
+    highest: { "payment.amount": -1, _id: -1 }, lowest: { "payment.amount": 1, _id: -1 },
+  };
+  const orderBy = typeof sort === "string" && Object.hasOwn(sorts, sort) ? sorts[sort] : { _id: -1 };
+  const filtered = conditions.length ? { ...match, $and: conditions } : match;
+  const [orders, totals, daily] = await Promise.all([
+    Order.find(filtered).select(projection).sort(orderBy).skip(page * 50).limit(51).lean(),
+    includeSummary ? Order.aggregate([{ $match: match }, { $group: {
       _id: { status: effectiveStatus, provider: "$payment.provider" },
       count: { $sum: 1 }, amount: { $sum: "$payment.amount" },
-    } }]),
+    } }]) : [],
+    includeSummary ? Order.aggregate([
+      { $match: { ...match, "payment.status": "paid" } },
+      { $project: {
+        amount: "$payment.amount", provider: "$payment.provider",
+        paidAt: { $max: { $map: {
+          input: { $filter: { input: { $ifNull: ["$payment.history", []] }, as: "event", cond: { $eq: ["$$event.status", "paid"] } } },
+          as: "event", in: "$$event.at",
+        } } },
+      } },
+      { $match: { paidAt: { $gte: new Date(Date.now() - 30 * 86400000) } } },
+      { $group: {
+        _id: { day: { $dateToString: { date: "$paidAt", format: "%Y-%m-%d", timezone: "Asia/Bishkek" } }, provider: "$provider" },
+        amount: { $sum: "$amount" },
+      } },
+    ]) : [],
   ]);
+  const markDemo = bucket => ({ ...bucket, demo: policy.providers[bucket._id.provider]?.demo === true });
   res.json({ payments: orders.slice(0, 50).map(order => view(order, true)),
-    totals: totals.map(bucket => ({ ...bucket, demo: policy.providers[bucket._id.provider]?.demo === true })), next: orders.length > 50 });
+    totals: totals.map(markDemo), daily: daily.map(markDemo), next: orders.length > 50 });
 }));
 
 router.post("/admin/:id/cash", requireAdmin, handle(async (req, res) => {

@@ -10,9 +10,20 @@ const events = Object.freeze({
   "reservation.cancelled": "Брондоо жокко чыгарылды", "waiter.called": "Официант чакырылды",
   "payment.review": "Кардар төлөгөнүн билдирди", "payment.paid": "Төлөм ырасталды", "courier.assigned": "Курьер дайындалды",
   "courier.en_route": "Курьер жолдо", "courier.delivered": "Заказ жеткирилди",
+  "payment.rejected": "Төлөм четке кагылды",
 });
 const orderStatuses = ["pending", "preparing", "ready", "served", "cancelled"];
 const channels = ["pickup", "delivery"];
+const orderStatusNames = { pending: "Күтүүдө", preparing: "Даярдалууда", ready: "Даяр", served: "Аткарылды", cancelled: "Жокко чыгарылды" };
+const timestamp = new Intl.DateTimeFormat("ky-KG", {
+  dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Bishkek",
+});
+
+function itemLine(item) {
+  if (typeof item?.name !== "string" || !Number.isSafeInteger(item.qty) || item.qty < 1) return "";
+  const name = item.name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").replace(/\s+/g, " ").trim();
+  return name ? "• " + Array.from(name).slice(0, 80).join("") + " × " + item.qty : "";
+}
 const paymentNames = Object.freeze({ cash: "Накталай", mbank: "MBANK", mbank_manual: "MBANK", bank_qr: "Банктык QR", o_dengi: "О!Деньги", online: "Онлайн", card_online: "Онлайн" });
 const paymentStatuses = Object.freeze({ pending: "Күтүүдө", review: "Төлөм текшерилүүдө", paid: "Төлөндү", failed: "Өткөн жок", expired: "Мөөнөтү бүттү", cancelled: "Жокко чыгарылды", refunded: "Кайтарылды" });
 
@@ -32,15 +43,31 @@ function message(kind, entity) {
   const amount = payment?.amount ?? (Number.isFinite(entity.totalAmount) ? Math.round(entity.totalAmount * 100) : undefined);
   const demo = Object.hasOwn(providers, method) && providers[method].demo;
   const details = orderEvent ? [
-    Object.hasOwn(paymentNames, method) ? paymentNames[method] : "",
-    demo ? "DEMO" : "",
-    Number.isSafeInteger(amount) && amount >= 0 ? (amount / 100).toFixed(2) + " KGS" : "",
-    statuses.includes(paymentStatus) ? paymentStatuses[paymentStatus] : "",
+    "Заказ түрү: " + ({ pickup: "Pickup", delivery: "Delivery", QR: "QR" })[context],
+    Number.isSafeInteger(amount) && amount >= 0 ? "Жалпы сумма: " + (amount / 100).toFixed(2) + " KGS" : "",
+    Object.hasOwn(paymentNames, method) ? "Төлөм ыкмасы: " + paymentNames[method] + (demo ? " · DEMO" : "") : "",
+    statuses.includes(paymentStatus) ? "Төлөм статусу: " + paymentStatuses[paymentStatus] : "",
+    orderStatuses.includes(entity.status) ? "Заказ статусу: " + orderStatusNames[entity.status] : "",
   ] : [];
+  const items = kind === "order.new" && Array.isArray(entity.items) ? entity.items : [];
+  const dishes = items.slice(0, 15).map(itemLine).filter(Boolean);
+  const reservationTime = new Date(entity.startsAt ?? NaN);
+  const reservation = kind.startsWith("reservation.") ? [
+    Number.isFinite(+reservationTime) ? "Брондоо убактысы: " + timestamp.format(reservationTime) : "",
+    Number.isSafeInteger(entity.guestCount) && entity.guestCount > 0 ? "Коноктор: " + entity.guestCount : "",
+  ] : [];
+  const at = new Date(entity.updatedAt ?? entity.createdAt ?? Date.now());
   return {
     key: [kind, id, status, updated, revision].join(":"),
     kind, entityId: id, demo,
-    text: ["[STAGING] " + events[kind], (orderEvent ? "Заказ №" : "#") + id.slice(-6).toUpperCase(), context, status, table ? "Стол " + table : "", ...details].filter(Boolean).join(" · "),
+    text: [
+      "[STAGING] " + events[kind],
+      (orderEvent ? "Заказ №" : "#") + id.slice(-6).toUpperCase(),
+      table ? "Стол: " + table : "",
+      ...details,
+      ...reservation,
+      "Бишкек убактысы: " + timestamp.format(Number.isFinite(+at) ? at : new Date()),
+    ].filter(Boolean).join("\n") + (dishes.length ? "\n\nТамактар\n" + dishes.join("\n") + (items.length > 15 ? "\n…" : "") : ""),
   };
 }
 
@@ -141,12 +168,27 @@ async function start() {
   return () => clearInterval(timer);
 }
 
-async function list(page, issuesOnly) {
-  const filter = issuesOnly ? { $or: [{ state: { $in: ["retrying", "failed", "unknown"] } }, { state: { $exists: false } }] } : {};
-  const rows = await collection().find(filter, { projection: {
-    kind: 1, entityId: 1, demo: 1, state: 1, attempts: 1, reason: 1, createdAt: 1, updatedAt: 1, nextAttemptAt: 1,
-  } }).sort({ createdAt: -1, _id: -1 }).skip(page * 50).limit(51).toArray();
-  return { notifications: rows.slice(0, 50).map(row => ({ ...row, state: row.state ?? "unknown" })), next: rows.length > 50 };
+async function list(page, issuesOnly, { kind, state, from, to } = {}) {
+  const conditions = [];
+  if (issuesOnly) conditions.push({ $or: [{ state: { $in: ["retrying", "failed", "unknown"] } }, { state: { $exists: false } }] });
+  if (typeof kind === "string" && Object.hasOwn(events, kind)) conditions.push({ kind });
+  if (state === "unknown") conditions.push({ $or: [{ state }, { state: null }] });
+  else if (["queued", "sending", "retrying", "sent", "failed"].includes(state)) conditions.push({ state });
+  if (from || to) conditions.push({ createdAt: {
+    ...(from && { $gte: new Date(from + "T00:00:00+06:00") }),
+    ...(to && { $lt: new Date(Date.parse(to + "T00:00:00+06:00") + 86400000) }),
+  } });
+  const filter = conditions.length ? { $and: conditions } : {};
+  const queue = collection();
+  const [rows, totals] = await Promise.all([
+    queue.find(filter, { projection: {
+      kind: 1, entityId: 1, demo: 1, state: 1, attempts: 1, reason: 1, createdAt: 1, updatedAt: 1, nextAttemptAt: 1,
+    } }).sort({ createdAt: -1, _id: -1 }).skip(page * 50).limit(51).toArray(),
+    queue.aggregate([{ $group: {
+      _id: { $ifNull: ["$state", "unknown"] }, count: { $sum: 1 }, attempts: { $sum: "$attempts" },
+    } }]).toArray(),
+  ]);
+  return { notifications: rows.slice(0, 50).map(row => ({ ...row, state: row.state ?? "unknown" })), totals, next: rows.length > 50 };
 }
 
 module.exports = { enabled, message, publish, processQueue, start, list };
