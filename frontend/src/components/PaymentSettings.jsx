@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { QrCode, ScanLine } from "lucide-react";
 import { DashboardDialog, DashboardToast } from "./DashboardControls";
 import { dashboardLabel } from "../i18n/dashboard";
 import PaymentQrImage from "./PaymentQrImage";
@@ -48,15 +49,18 @@ export default function PaymentSettings() {
     } finally { setBusy(false); }
   }
 
-  return <section className="pos-panel">
-    <h2>{t("settings")}</h2>
+  return <section className="pos-panel smart-settings-card">
+    <header className="smart-settings-heading">
+      <span className="smart-metric-icon"><QrCode size={20} aria-hidden="true" /></span>
+      <div><h2>{t("settings")}</h2><small>{t("manualQr")}</small></div>
+    </header>
     {error && <p className="pos-alert" role="alert">{t(error)}</p>}
     {!settings && !error && <div className="smart-skeleton" role="status" aria-label={t("loading")} />}
     {settings && <div className="smart-settings">
-      <div>
+      <div className="smart-qr-controls">
         {settings.hasQr && <div className="smart-qr-preview">
-          <PaymentQrImage key={imageVersion} path={path + "/image"} />
-          <button type="button" className="pos-button pos-button--quiet" disabled={busy} onClick={() => setZoom(true)}>{d("zoom")}</button>
+          <PaymentQrImage key={imageVersion} path={path + "/image"} admin />
+          <button type="button" className="pos-button pos-button--quiet" disabled={busy} onClick={() => setZoom(true)}><ScanLine size={16} aria-hidden="true" /> {d("zoom")}</button>
         </div>}
         <div className="pos-row-actions">
           <label className="pos-field">{settings.hasQr ? d("replace") : t("upload")}
@@ -87,7 +91,7 @@ export default function PaymentSettings() {
       </form>
     </div>}
     {zoom && settings?.hasQr && <DashboardDialog title={t("manualQr")} closeLabel={d("close")} onClose={() => setZoom(false)}>
-      <PaymentQrImage path={path + "/image"} large />
+      <PaymentQrImage path={path + "/image"} admin large />
     </DashboardDialog>}
     <DashboardToast message={saved && d("saved")} clear={clearSaved} closeLabel={d("close")} />
   </section>;

@@ -1,4 +1,5 @@
 const words = {
+  notificationStatus: ["Билдирүү статусу", "Статус уведомления", "Notification status", "Bildirim durumu"],
   issues: ["Жеткирүү көйгөйлөрү", "Проблемы доставки", "Delivery issues", "Gönderim sorunları"],
   queued: ["Кезекте", "В очереди", "Queued", "Sırada"],
   sending: ["Жөнөтүлүүдө", "Отправляется", "Sending", "Gönderiliyor"],

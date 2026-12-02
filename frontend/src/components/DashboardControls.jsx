@@ -1,5 +1,11 @@
 import React, { useEffect, useId, useRef } from "react";
+import { Activity, CircleCheck, CircleX, Clock3, FlaskConical, ListChecks, MessagesSquare, SearchCheck, Send } from "lucide-react";
 import "../pages/smartDashboard.css";
+
+const metricIcons = {
+  paid: CircleCheck, pending: Clock3, review: SearchCheck, failed: CircleX, demo: FlaskConical,
+  total: MessagesSquare, sent: Send, attempts: ListChecks,
+};
 
 export function DashboardDialog({ title, closeLabel, onClose, children }) {
   const dialog = useRef(null);
@@ -23,9 +29,15 @@ export function DashboardDialog({ title, closeLabel, onClose, children }) {
 
 export function DashboardMetrics({ metrics }) {
   return <div className="smart-metrics">
-    {metrics.map(({ label, value, amount, tone }) => <article key={label + tone} className="pos-panel smart-metric" data-tone={tone}>
-      <small>{label}</small><strong>{value}</strong>{amount != null && <span>{amount}</span>}
-    </article>)}
+    {metrics.map(({ label, value, amount, tone }) => {
+      const Icon = metricIcons[tone] ?? Activity;
+      return <article key={label} className="pos-panel smart-metric" data-tone={tone}>
+        <span className="smart-metric-icon"><Icon size={19} aria-hidden="true" /></span>
+        <h2>{label}</h2>
+        <strong>{value}</strong>
+        {amount != null && <span className="smart-metric-amount">{amount}</span>}
+      </article>;
+    })}
   </div>;
 }
 

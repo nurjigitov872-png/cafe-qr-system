@@ -53,24 +53,24 @@ export default function AdminSmartTelegram() {
       </div>}
       {!data && !error && <DashboardSkeleton label={d("telegramLoading")} />}
       {data && <DashboardMetrics metrics={[
-        { label: d("total"), value: count() },
-        { label: t("sent"), value: count("sent"), tone: "paid" },
+        { label: d("total"), value: count(), tone: "total" },
+        { label: t("sent"), value: count("sent"), tone: "sent" },
         { label: d("waiting"), value: count("queued", "sending", "retrying"), tone: "pending" },
         { label: d("errors"), value: count("failed", "unknown"), tone: "failed" },
-        { label: t("attempts"), value: totals.reduce((sum, bucket) => sum + bucket.attempts, 0) },
+        { label: t("attempts"), value: totals.reduce((sum, bucket) => sum + bucket.attempts, 0), tone: "attempts" },
       ]} />}
       {!loading && <section className="pos-panel">
         <h2>{p("history")}</h2>
         <div className="smart-controls">
           <DashboardSelect label={d("event")} value={filters.kind} onChange={value => set("kind", value)} options={options(kinds)} />
-          <DashboardSelect label={p("status")} value={filters.state} onChange={value => set("state", value)} options={options(states)} />
+          <DashboardSelect label={t("notificationStatus")} value={filters.state} onChange={value => set("state", value)} options={options(states)} />
           <label className="pos-field">{d("from")}<input type="date" max={filters.to || undefined} value={filters.from}
             onChange={event => set("from", event.target.value)} /></label>
           <label className="pos-field">{d("to")}<input type="date" min={filters.from || undefined} value={filters.to}
             onChange={event => set("to", event.target.value)} /></label>
         </div>
-        <label><input type="checkbox" checked={filters.issues} onChange={event => set("issues", event.target.checked)} /> {t("issues")}</label>
-        {data?.notifications.map(entry => <article className="pos-product-row smart-toolbar" key={entry._id}>
+        <label className="smart-check"><input type="checkbox" checked={filters.issues} onChange={event => set("issues", event.target.checked)} /> {t("issues")}</label>
+        {data?.notifications.map(entry => <article className="pos-product-row smart-toolbar smart-notification-row" key={entry._id}>
           <div className="pos-product-info">
             <strong>{t(entry.kind || "unknown")}{entry.entityId && " · #" + entry.entityId.slice(-8)}{entry.demo && " · DEMO"}</strong>
             <p><span className="smart-badge" data-tone={entry.state}>{t(entry.state)}</span> · {formatDate(entry.updatedAt || entry.createdAt)}</p>
@@ -83,7 +83,7 @@ export default function AdminSmartTelegram() {
       {selected && <DashboardDialog title={t(selected.kind || "unknown")} closeLabel={d("close")} onClose={() => setSelected(null)}>
         <dl className="smart-fields">
           <dt>{d("event")}</dt><dd>{t(selected.kind || "unknown")}{selected.entityId && " · #" + selected.entityId.slice(-8)}</dd>
-          <dt>{p("status")}</dt><dd>{t(selected.state)}{selected.demo && " · DEMO"}</dd>
+          <dt>{t("notificationStatus")}</dt><dd>{t(selected.state)}{selected.demo && " · DEMO"}</dd>
           <dt>{t("attempts")}</dt><dd>{selected.attempts ?? "—"}</dd>
           <dt>{d("created")}</dt><dd>{formatDate(selected.createdAt)}</dd>
           <dt>{d("updated")}</dt><dd>{formatDate(selected.updatedAt)}</dd>
