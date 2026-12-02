@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { BookOpen, CalendarDays, Menu as MenuIcon, ShoppingBag, Tags, Truck, UserRound } from "lucide-react";
+import { BookOpen, CalendarDays, Menu as MenuIcon, ShoppingBag, Truck, UserRound } from "lucide-react";
 import { CafeBrand, CafePreferences } from "./CustomerUI";
 import useCustomerPreferences from "../i18n/useCustomerPreferences";
 import { telegramMobileLabel } from "../i18n/telegramMobile";
@@ -70,7 +70,7 @@ export function TelegramCheckoutLinks() {
 export function TelegramServiceCards() {
   const { language } = useCustomerPreferences();
   const cards = [
-    ["offers", "/telegram/offers", Tags, true],
+    ["delivery", "/delivery", Truck, deliveryEnabled],
     ["reservation", "/reservation", CalendarDays, reservationsEnabled],
     ["pickup", "/pickup", ShoppingBag, pickupEnabled],
   ];
@@ -82,9 +82,11 @@ export function TelegramServiceCards() {
 
 export function TelegramOffersBanner() {
   const { language } = useCustomerPreferences();
-  return <section className="telegram-mobile-promo">
-    <h1>{telegramMobileLabel(language, "headline")}</h1>
-  </section>;
+  const headline = telegramMobileLabel(language, "headline");
+  return <Link className="telegram-mobile-promo" to="/telegram/offers"
+    aria-label={headline + " · " + telegramMobileLabel(language, "offers")}>
+    <h1>{headline}</h1>
+  </Link>;
 }
 
 export function TelegramProfile() {
