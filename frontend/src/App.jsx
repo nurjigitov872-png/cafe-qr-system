@@ -1,8 +1,8 @@
 import { telegramAdminPath } from "./utils/telegramAdminLinks.mjs";
 import PushTestPage from "./pages/PushTestPage";
 import NotificationCenter from "./components/NotificationCenter";
-import React, { useEffect } from "react";
-import { customerTelegramEnabled, loadTelegram, telegramLaunch } from "./services/customerTelegram";
+import React, { useEffect, useState } from "react";
+import { customerTelegramEnabled, loadTelegram, telegramPresentation } from "./services/customerTelegram";
 import { TelegramCustomer } from "./pages/TelegramCustomer";
 import { TelegramMobileLayout, TelegramProfile } from "./components/TelegramMobileLayout";
 import AdminTelegramMarketing from "./pages/AdminTelegramMarketing";
@@ -50,10 +50,12 @@ function TableMenu() {
 }
 
 export default function App() {
+  const [telegramReady, setTelegramReady] = useState(false);
   useEffect(() => {
     let mounted = true;
     void loadTelegram().then(app => {
-      if (!mounted || !app || !telegramLaunch()) return;
+      if (!mounted || !app || !telegramPresentation()) return;
+      setTelegramReady(true);
       document.documentElement.classList.add("telegram-mini-app");
       app.ready();
       app.expand();
@@ -63,15 +65,16 @@ export default function App() {
       document.documentElement.classList.remove("telegram-mini-app");
     };
   }, []);
+  const miniApp = telegramReady || telegramPresentation();
   return (
-    <><NotificationCenter /><TelegramMobileLayout><Routes>
+    <><NotificationCenter /><TelegramMobileLayout active={miniApp}><Routes>
       <Route path="/" element={<MenuPage key="restaurant-menu" browse />} />
       <Route path="/table/:tableId" element={<TableMenu />} />
       {customerTelegramEnabled && <>
         <Route path="/telegram" element={<MenuPage key="telegram-menu" browse />} />
         <Route path="/telegram/orders" element={<TelegramCustomer />} />
         <Route path="/telegram/offers" element={<TelegramCustomer offers />} />
-        <Route path="/telegram/profile" element={telegramLaunch() ? <TelegramProfile /> : <Navigate to="/telegram" replace />} />
+        <Route path="/telegram/profile" element={miniApp ? <TelegramProfile /> : <Navigate to="/telegram" replace />} />
         <Route path="/admin/telegram-marketing" element={<RequireAdmin><AdminTelegramMarketing /></RequireAdmin>} />
       </>}
       {deliveryEnabled && <Route path="/delivery" element={<MenuPage key="delivery-menu" delivery />} />}

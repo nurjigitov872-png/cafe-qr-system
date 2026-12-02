@@ -48,7 +48,7 @@ function preferences(initial = {}, dark = false) {
   const module = { exports: {} };
   const source = fs.readFileSync(new URL("../src/i18n/useCustomerPreferences.js", import.meta.url), "utf8");
   const code = esbuild.transformSync(source,{format:"cjs"}).code;
-  vm.runInNewContext(code,{module,exports:module.exports,localStorage:{getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value)},window:{matchMedia:()=>({matches:dark,addEventListener:(name,callback)=>mediaListeners.push(callback)}),addEventListener:(name,callback)=>{events[name]=callback;}},require:name=>name==="react"?{useSyncExternalStore:(_,get)=>get()}:name.includes("customerTelegram")?{loadTelegram:async()=>null,telegramLaunch:()=>false}:{LANGUAGES,translate,localizedField}});
+  vm.runInNewContext(code,{module,exports:module.exports,localStorage:{getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value)},window:{matchMedia:()=>({matches:dark,addEventListener:(name,callback)=>mediaListeners.push(callback)}),addEventListener:(name,callback)=>{events[name]=callback;}},require:name=>name==="react"?{useSyncExternalStore:(_,get)=>get()}:name.includes("customerTelegram")?{loadTelegram:async()=>null,telegramPresentation:()=>false}:{LANGUAGES,translate,localizedField}});
   return { get:()=>module.exports.default(), storage, events, mediaListeners };
 }
 test("preferences default to Kyrgyz/system theme, while saved user choices win", () => {

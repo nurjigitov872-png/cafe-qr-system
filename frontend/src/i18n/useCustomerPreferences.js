@@ -1,4 +1,4 @@
-import { loadTelegram, telegramLaunch } from "../services/customerTelegram";
+import { loadTelegram, telegramPresentation } from "../services/customerTelegram";
 import { useSyncExternalStore } from "react";
 import { LANGUAGES, translate, localizedField } from "./customer";
 const languageKey = "cafe_language", themeKey = "cafe_theme";
@@ -6,7 +6,7 @@ const read = key => { try { return localStorage.getItem(key); } catch { return n
 const validLanguage = value => LANGUAGES.some(language => language.code === value);
 const systemTheme = () => {
   if (typeof window === "undefined") return "light";
-  if (telegramLaunch() && window.Telegram?.WebApp?.colorScheme) return window.Telegram.WebApp.colorScheme;
+  if (telegramPresentation() && window.Telegram?.WebApp?.colorScheme) return window.Telegram.WebApp.colorScheme;
   return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 };
 let snapshot = { language: validLanguage(read(languageKey)) ? read(languageKey) : "ky", theme: ["light", "dark"].includes(read(themeKey)) ? read(themeKey) : systemTheme() };
@@ -19,7 +19,7 @@ if (typeof window !== "undefined") {
     if (!read(themeKey)) { snapshot = { ...snapshot, theme: systemTheme() }; emit(); }
   });
   void loadTelegram().then(app => {
-    if (!app || !telegramLaunch()) return;
+    if (!app || !telegramPresentation()) return;
     const apply = () => {
       if (!read(themeKey)) {
         snapshot = { ...snapshot, theme: app.colorScheme === "dark" ? "dark" : "light" };

@@ -1,3 +1,4 @@
+import { hasTelegramPresentation, rememberTelegramPresentation } from "./telegramPresentation.mjs";
 import { API } from "../config/connections";
 
 export const customerTelegramEnabled = import.meta.env.VITE_APP_ENV === "staging" &&
@@ -5,20 +6,36 @@ export const customerTelegramEnabled = import.meta.env.VITE_APP_ENV === "staging
 const launchHasTelegramData = typeof window !== "undefined" && new URLSearchParams(window.location.hash.slice(1)).has("tgWebAppData");
 let sdk;
 let session;
+let presentationDetected = false;
 
 export function loadTelegram() {
-  if (!customerTelegramEnabled || !telegramLaunch() || window.location.pathname.startsWith("/admin")) {
+  if (!telegramPresentation() || window.location.pathname.startsWith("/admin")) {
     return Promise.resolve(null);
   }
   sdk ??= new Promise(resolve => {
-    if (window.Telegram?.WebApp) return resolve(window.Telegram.WebApp);
+    if (window.Telegram?.WebApp) {
+      rememberTelegramPresentation(window);
+      return resolve(window.Telegram.WebApp);
+    }
     const script = document.createElement("script");
     script.src = "https://telegram.org/js/telegram-web-app.js?65";
-    script.onload = () => resolve(window.Telegram?.WebApp || null);
+    script.onload = () => {
+      const app = window.Telegram?.WebApp || null;
+      if (app) rememberTelegramPresentation(window);
+      resolve(app);
+    };
     script.onerror = () => resolve(null);
     document.head.append(script);
   });
   return sdk;
+}
+
+// Presentation hints never grant a customer session. Only signed initData does.
+export function telegramPresentation() {
+  if (!customerTelegramEnabled || typeof window === "undefined") return false;
+  // Router transitions can remove the launch parameters before the SDK finishes loading.
+  presentationDetected ||= hasTelegramPresentation(window);
+  return presentationDetected;
 }
 
 export const telegramLaunch = () => customerTelegramEnabled &&

@@ -3,7 +3,7 @@ import { setCustomerOrderValue } from "../services/telegramOrderStorage";
 import { Link, useNavigate } from "react-router-dom";
 import { telegramCustomerHeaders, telegramRequest } from "../services/customerTelegram";
 import { CafeBrand, CafePreferences } from "../components/CustomerUI";
-import { useTelegramCart } from "../components/TelegramMobileLayout";
+import { useTelegramCart } from "../components/telegramCartContext";
 import { telegramMobileLabel } from "../i18n/telegramMobile";
 import { deliveryLabel } from "../i18n/delivery";
 import { CUSTOMER_STATUSES } from "../components/CustomerUI";
@@ -53,7 +53,7 @@ export function TelegramCustomer({ offers = false }) {
   }
 
   return <div className="cafe-customer" lang={mobile ? language : "ky"} data-theme={theme}>
-    <header className="cafe-header"><Link to="/telegram"><CafeBrand /></Link><CafePreferences /></header>
+    {!mobile && <header className="cafe-header"><Link to="/telegram"><CafeBrand /></Link><CafePreferences /></header>}
     <main className="cafe-telegram-content">
       <h1>{offers ? label("offers", "Акциялар") : label("orders", "Менин заказдарым")}</h1>
       {accessError && <p role="alert">{errorText(accessError)}</p>}

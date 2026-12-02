@@ -8,7 +8,6 @@ const labels = {
   profile: ["Профиль", "Профиль", "Profile", "Profil"],
   navigation: ["Mini App навигациясы", "Навигация Mini App", "Mini App navigation", "Mini App gezinme"],
   offers: ["Акциялар", "Акции", "Offers", "Kampanyalar"],
-  offersLink: ["Акцияларды көрүү", "Смотреть акции", "View offers", "Kampanyaları gör"],
   headline: ["Даам жана жылуулук", "Вкус и тепло", "Taste and warmth", "Lezzet ve sıcaklık"],
   loading: ["Жүктөлүүдө…", "Загрузка…", "Loading…", "Yükleniyor…"],
   emptyOrders: ["Telegram менен берилген заказдарыңыз жок.", "У вас нет заказов через Telegram.", "You have no Telegram orders.", "Telegram üzerinden siparişiniz yok."],
