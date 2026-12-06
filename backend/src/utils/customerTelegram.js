@@ -201,8 +201,16 @@ function createCustomerTelegram(config) {
         await Job.updateOne(claim, { $unset: { due: 1 } });
         return;
       }
+      const reservationJob = Boolean(job.reservationRecipient);
+      const chat = reservationJob ? require("./reservations").reservationRecipient(job.reservationRecipient) : job.chat;
+      if (reservationJob) {
+        const claimed = await Job.updateOne(claim, { $unset: { due: 1 } });
+        if (!claimed.modifiedCount || !chat) return;
+      }
       await call(job.method || "sendMessage", {
-        chat_id: job.chat, ...(job.payload || { text: job.text, reply_markup: job._id.startsWith("order:")
+        chat_id: chat, ...(job.payload || { text: job.text, reply_markup: reservationJob
+          ? { inline_keyboard: [[open("Брондоону көрүү", "/reservation")]] }
+          : job._id.startsWith("order:")
           ? { inline_keyboard: [[open("Менин заказдарым", "/telegram/orders")]] } : undefined }),
       });
       await Job.updateOne(claim, { $unset: { due: 1 } });
@@ -210,7 +218,8 @@ function createCustomerTelegram(config) {
       const seconds = error.status === 429 ? Math.max(1, Number(error.retryAfter) || 30) : 5 * 2 ** job.attempts;
       const due = new Date(Date.now() + 1000 * seconds);
       if (error.status === 429) next = due;
-      const retry = job.attempts < 6 && (!error.status || error.status === 429 || error.status >= 500);
+      const retry = job.attempts < 6 && (error.status === 429 ||
+        (!job.reservationRecipient && (!error.status || error.status >= 500)));
       await Job.updateOne(claim, retry ? { $set: { due } } : { $unset: { due: 1 } });
     } finally {
       await release(next);

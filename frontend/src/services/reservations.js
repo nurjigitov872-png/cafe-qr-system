@@ -1,8 +1,10 @@
 import { API } from "../config/connections.js";
 import { authHeaders } from "./api.js";
+import { telegramCustomerHeaders } from "./customerTelegram.js";
 
-export async function reservationRequest(path, { method = "GET", body, admin, token, signal } = {}) {
+export async function reservationRequest(path, { method = "GET", body, admin, token, signal, telegram } = {}) {
   const headers = admin ? authHeaders() : token ? { Authorization: "Bearer " + token } : {};
+  if (telegram) Object.assign(headers, await telegramCustomerHeaders());
   if (body) headers["Content-Type"] = "application/json";
   const response = await fetch(API + "/reservations" + path, {
     method, headers, signal, redirect: "error", cache: "no-store", body: body && JSON.stringify(body),

@@ -64,6 +64,23 @@ async function enqueueConfirmedOrder(order, session) {
   } }, { upsert: true, session });
 }
 
+async function enqueueReservationEvent(kind, reservation, session) {
+  if (!enabled()) return;
+  const event = message(kind, reservation);
+  if (!event) return;
+  const now = new Date();
+  await collection().updateOne({ _id: event.key }, { $setOnInsert: {
+    kind: event.kind, entityId: event.entityId, text: event.text, demo: event.demo,
+    formatVersion, state: "queued", attempts: 0, createdAt: now, updatedAt: now, nextAttemptAt: now,
+  } }, { upsert: true, session });
+}
+
+async function removeQueuedReservationReminder(reservation, session) {
+  if (!enabled()) return;
+  const event = message("reservation.reminder", reservation);
+  if (event) await collection().deleteOne({ _id: event.key, state: { $in: ["queued", "retrying"] } }, { session });
+}
+
 async function processQueue() {
   const config = smartTelegramConfig(process.env);
   if (!enabled() || !config) return;
@@ -166,4 +183,5 @@ async function list(page, issuesOnly, { kind, state, from, to, search, preview }
   return { notifications, totals, next: rows.length > 50 };
 }
 
-module.exports = { enabled, message, publish, enqueueConfirmedOrder, processQueue, start, list };
+module.exports = { enabled, message, publish, enqueueConfirmedOrder, enqueueReservationEvent, removeQueuedReservationReminder,
+  processQueue, start, list };

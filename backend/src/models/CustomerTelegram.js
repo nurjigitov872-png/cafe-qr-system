@@ -25,6 +25,7 @@ campaign.index({ published: 1, expanded: 1, startsAt: 1 });
 const job = new Schema({
   _id: String,
   chat: String,
+  reservationRecipient: String,
   campaign: Schema.Types.ObjectId,
   text: String,
   method: String,

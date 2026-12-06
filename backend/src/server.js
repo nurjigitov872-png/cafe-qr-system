@@ -78,7 +78,8 @@ function startServer(config) {
   const customerTelegram = customerConfig ? require("./utils/customerTelegram").createCustomerTelegram(customerConfig) : null;
   if (customerTelegram) {
     app.use("/api/customer-telegram", (req, res, next) => app.get("customerTelegram") ? next() : res.sendStatus(503), customerTelegram.router);
-    app.post(["/api/orders", "/api/checkout/pickup", "/api/delivery/orders"], customerTelegram.identity);
+    app.post(["/api/orders", "/api/checkout/pickup", "/api/delivery/orders", "/api/reservations", "/api/reservations/waiting-list"], customerTelegram.identity);
+    app.get("/api/reservations/telegram/current", customerTelegram.identity);
   }
 
   const io = new Server(server, {

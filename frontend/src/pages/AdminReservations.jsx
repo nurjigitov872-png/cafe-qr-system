@@ -1,67 +1,148 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import AdminLayout from "../components/AdminLayout";
-import ReservationFloorPlan from "../components/ReservationFloorPlan";
+import ReservationLayoutEditor from "../components/ReservationLayoutEditor";
+import ReservationTicketCheck from "../components/ReservationTicketCheck";
 import { reservationLabel } from "../i18n/reservations";
 import useCustomerPreferences from "../i18n/useCustomerPreferences";
 import { bookingDay, bookingTime, reservationRequest } from "../services/reservations";
 import useAdminAuth from "./useAdminAuth";
+import "./reservations.css";
+
+const dayMs = 86400_000;
+const actions = {
+  pending: [["confirmed", "confirm"], ["cancelled", "cancel"]],
+  confirmed: [["arrived", "arrived"], ["no_show", "no_show"], ["cancelled", "cancel"]],
+  arrived: [["completed", "completed"]],
+};
 
 export default function AdminReservations() {
   useAdminAuth();
   const { language } = useCustomerPreferences();
   const t = key => reservationLabel(language, key);
   const [day, setDay] = useState(bookingDay);
+  const [range, setRange] = useState("day");
+  const [focusDay, setFocusDay] = useState("");
   const [calendar, setCalendar] = useState(null);
   const [table, setTable] = useState(null);
+  const [editing, setEditing] = useState(false);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const locked = useRef(false);
   useEffect(() => {
     if (!day) return;
     const controller = new AbortController();
-    reservationRequest("/admin/calendar?" + new URLSearchParams({ day }), { admin: true, signal: controller.signal })
-      .then(setCalendar).catch(() => { if (!controller.signal.aborted) setError("error"); });
+    reservationRequest("/admin/calendar?" + new URLSearchParams({ day, range }), { admin: true, signal: controller.signal })
+      .then(value => { if (!controller.signal.aborted) setCalendar(value); })
+      .catch(() => { if (!controller.signal.aborted) setError("error"); });
     return () => controller.abort();
-  }, [day, revision]);
+  }, [day, range, revision]);
 
-  const update = async (id, status) => {
+  const refresh = () => setRevision(value => value + 1);
+  async function mutate(path, method, body) {
+    if (locked.current) return null;
+    locked.current = true;
     setBusy(true);
     setError("");
-    try { await reservationRequest("/admin/" + id, { admin: true, method: "PATCH", body: { status } }); }
-    catch (reason) { setError(reason.status === 409 ? "conflict" : "error"); }
-    finally { setBusy(false); setRevision(value => value + 1); }
-  };
+    try { return await reservationRequest(path, { admin: true, method, body }); }
+    catch (reason) { setError(reason.status === 409 ? "conflict" : reason.status === 400 ? "invalid" : "error"); return null; }
+    finally { locked.current = false; setBusy(false); refresh(); }
+  }
+  const update = (id, status) => mutate("/admin/" + id, "PATCH", { status });
+  const layoutUpdate = body => mutate("/admin/layout", "PUT", { ...body, revision: calendar.revision });
 
-  const dailyReservations = calendar?.reservations.filter(reservation => table === null || reservation.tableNumber === table);
+  const days = new Map();
+  const rows = calendar?.reservations ?? [];
+  for (const reservation of rows) {
+    if (table !== null && reservation.tableNumber !== table) continue;
+    const key = bookingDay(new Date(reservation.startsAt));
+    if (!days.has(key)) days.set(key, []);
+    days.get(key).push(reservation);
+  }
+  const start = +new Date(calendar?.startsAt);
+  const end = +new Date(calendar?.endsAt);
+  const cells = range === "day" || !Number.isFinite(start) ? [] :
+    Array.from({ length: (end - start) / dayMs }, (_, index) => bookingDay(new Date(start + index * dayMs)));
+  const weekday = new Intl.DateTimeFormat(language, { weekday: "short", timeZone: "Asia/Bishkek" });
+  const leading = cells.length ? (new Date(start + 6 * 3600_000).getUTCDay() + 6) % 7 : 0;
+  const visible = [...days].filter(([date]) => !focusDay || date === focusDay);
+  const resetCalendar = () => { setCalendar(null); setError(""); setFocusDay(""); };
+
   return <AdminLayout title={t("calendar")} actions={<button className="pos-button pos-button--quiet" onClick={() => {
-    setError(""); setRevision(value => value + 1);
+    setError(""); refresh();
   }}>{t("refresh")}</button>}>
-    <section className="pos-panel">
-      <label className="pos-field">{t("day")} (UTC+6)<input type="date" value={day} onChange={event => {
-        setDay(event.target.value); setCalendar(null); setError("");
-      }} /></label>
+    <div className="smart-dashboard reservation-admin">
       {error && <p role="alert" className="pos-alert">{t(error)}</p>}
-      {!calendar && !error && day && <p role="status">{t("loading")}</p>}
-      {dailyReservations?.length === 0 && <p>{t("empty")}</p>}
-      {dailyReservations?.map(reservation => <article className="pos-product-row" key={reservation.id}>
-        <div className="pos-product-info">
-          <strong>{bookingTime(reservation.startsAt, language)}–{bookingTime(reservation.endsAt, language)} · №{reservation.tableNumber}</strong>
-          <small>{t("guests")} · {reservation.guestCount} · {t(reservation.status)}</small>
-          {reservation.status === "pending" && <small>{t("expires")} · {bookingTime(reservation.holdUntil, language)}</small>}
-          {reservation.contact && <small>{reservation.contact.name} · {reservation.contact.phone}</small>}
+      <section className="pos-panel">
+        <div className="reservation-actions">
+          <label className="pos-field">{t("day")} (UTC+6)<input type="date" value={day} onChange={event => {
+            setDay(event.target.value); resetCalendar();
+          }} /></label>
+          {[["day", "daily"], ["week", "weekly"], ["month", "monthly"]].map(([value, key]) =>
+            <button type="button" className="pos-button pos-button--quiet" aria-pressed={range === value} key={value}
+              onClick={() => { if (range !== value) { setRange(value); resetCalendar(); } }}>{t(key)}</button>)}
         </div>
-        <div className="pos-row-actions">
-          {reservation.status === "pending" && <button className="pos-button pos-button--primary" disabled={busy} onClick={() => update(reservation.id, "confirmed")}>{t("confirm")}</button>}
-          {["pending", "confirmed"].includes(reservation.status) && <button className="pos-button pos-button--quiet" disabled={busy} onClick={() => update(reservation.id, "cancelled")}>{t("cancel")}</button>}
-        </div>
-      </article>)}
-    </section>
-    {calendar && <section className="pos-panel">
-      <h2>{t("layout")}</h2>
-      <ReservationFloorPlan admin label={t("layout")} seats={t("seats")} selected={table}
-        onSelect={number => setTable(value => value === number ? null : number)} tables={calendar.tables.map(table => ({
-        ...table, position: calendar.positions.find(position => position.number === table.number),
-      }))} />
-    </section>}
+        {!calendar && !error && day && <p role="status">{t("loading")}</p>}
+        {cells.length > 0 && <div className="reservation-calendar-grid">
+          {Array.from({ length: 7 }, (_, index) => <span key={index} aria-hidden="true">{weekday.format(new Date(Date.UTC(2024, 0, 1 + index)))}</span>)}
+          {Array.from({ length: leading }, (_, index) => <span key={"blank-" + index} aria-hidden="true" />)}
+          {cells.map(date => <button type="button" key={date}
+          aria-pressed={focusDay === date} className="pos-button pos-button--quiet" onClick={() => setFocusDay(value => value === date ? "" : date)}>
+          <span>{date.slice(5)}</span><strong>{days.get(date)?.length || 0}</strong>
+        </button>)}</div>}
+        {calendar && <div className="reservation-admin-metrics">
+          <div><strong>{calendar.statistics.activeTables - calendar.statistics.busyTables}</strong><span>{t("free")}</span></div>
+          <div><strong>{calendar.statistics.busyTables}</strong><span>{t("booked")}</span></div>
+          {calendar.statistics.peak.length > 0 && <div><span>{t("peakHours")}</span><strong>
+            {calendar.statistics.peak.map(([hour, count]) => String(hour).padStart(2, "0") + ":00 (" + count + ")").join(" · ")}
+          </strong></div>}
+        </div>}
+      </section>
+      {calendar && <>
+        <section className="pos-panel">
+          <div className="reservation-actions"><h2>{t("layout")}</h2>
+            <button className="pos-button pos-button--quiet" aria-pressed={editing} onClick={() => setEditing(value => !value)}>{t("editLayout")}</button>
+            {table !== null && <button className="pos-button pos-button--quiet" onClick={() => setTable(null)}>{t("addTable")}</button>}
+          </div>
+          <ReservationLayoutEditor layout={calendar} selected={table} onSelect={number => setTable(value => value === number ? null : number)}
+            editing={editing} busy={busy} onSave={layoutUpdate} t={t} />
+        </section>
+        <section className="pos-panel">
+          <h2>{t("timeline")}{table !== null && ` · №${table}`}</h2>
+          {!visible.length && <p>{t("empty")}</p>}
+          {visible.map(([date, reservations]) => <div className="reservation-timeline" key={date}>
+            {range !== "day" && <h3>{date}</h3>}
+            {reservations.map(reservation => <article className="reservation-timeline-row" key={reservation.id}>
+              <div><strong>{bookingTime(reservation.startsAt, language)}–{bookingTime(reservation.endsAt, language)} · №{reservation.tableNumber}</strong>
+                <small>{reservation.guestCount} {t("guests")} · {t(reservation.status)}</small>
+                {reservation.status === "pending" && <small>{t("expires")} · {bookingTime(reservation.holdUntil, language)}</small>}
+                {reservation.contact && <small>{reservation.contact.name} · {reservation.contact.phone}</small>}
+                {(reservation.occasion || reservation.contact?.note) && <small>{[reservation.occasion && t(reservation.occasion), reservation.contact?.note].filter(Boolean).join(" · ")}</small>}
+                {reservation.preorder?.length > 0 && <small>{reservation.preorder.map(item => `${item.qty} × ${item.name}`).join(", ")}</small>}
+              </div>
+              <div className="reservation-actions">
+                {actions[reservation.status]?.filter(([status]) => {
+                  if (status === "arrived") return +new Date(reservation.startsAt) <= Date.now() + 30 * 60_000 && +new Date(reservation.endsAt) > Date.now();
+                  if (status === "no_show") return +new Date(reservation.startsAt) <= Date.now();
+                  if (status === "cancelled") return +new Date(reservation.startsAt) > Date.now();
+                  return true;
+                }).map(([status, label]) => <button className="pos-button pos-button--quiet" disabled={busy} key={status}
+                  onClick={() => update(reservation.id, status)}>{t(label)}</button>)}
+              </div>
+            </article>)}
+          </div>)}
+        </section>
+        <section className="pos-panel">
+          <h2>{t("waitingList")}</h2>
+          {calendar.waiting.length === 0 && <p>{t("empty")}</p>}
+          {calendar.waiting.map(wait => <article className="reservation-timeline-row" key={wait.id}><div>
+            <strong>{bookingDay(new Date(wait.startsAt))} · {bookingTime(wait.startsAt, language)} · {wait.guestCount} {t("guests")}</strong>
+            <small>{t(wait.status)}{wait.matchedTable && ` · №${wait.matchedTable}`}</small>
+            {wait.contact && <small>{wait.contact.name} · {wait.contact.phone}</small>}
+          </div></article>)}
+        </section>
+        <ReservationTicketCheck busy={busy} onArrive={update} t={t} />
+      </>}
+    </div>
   </AdminLayout>;
 }

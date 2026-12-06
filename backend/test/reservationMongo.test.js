@@ -98,6 +98,108 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
     assert.equal((await request("/" + fresh.reservation.id + "/cancel", "PATCH", null, fresh.token)).status, 200);
     assert.equal(await TableSlot.countDocuments(), 0);
 
+    await t.test("reservation floor plan, overlap, tickets and persistent Telegram queues", async () => {
+      const DiningTable = require("../src/models/DiningTable");
+      const FloorPlan = require("../src/models/FloorPlan");
+      const Wait = require("../src/models/ReservationWait");
+      const { Job } = require("../src/models/CustomerTelegram");
+      const { slotsFor } = require("../src/utils/bookingTime");
+      const oldStage = process.env.APP_ENV;
+      const oldSmart = process.env.SMART_TELEGRAM_ENABLED;
+      const oldCustomer = process.env.CUSTOMER_TELEGRAM_ENABLED;
+      const testEventIds = [];
+      const telegramAdmin = mongoose.connection.collection("smartTelegramEvents");
+      const MenuProduct = require("../src/models/Product");
+      let testProduct;
+      Object.assign(process.env, { APP_ENV: "staging", SMART_TELEGRAM_ENABLED: "true", CUSTOMER_TELEGRAM_ENABLED: "true" });
+      try {
+        const adminStage = signToken({ role: "admin" }, process.env.ADMIN_USERNAME);
+        const read = async range => (await request("/admin/calendar?day=" + day + "&range=" + range, "GET", null, adminStage)).json();
+        const calendar = await read("month");
+        assert.equal(calendar.tables.length, 12);
+        assert.equal(calendar.zones.length, 4);
+        const originalTables = await DiningTable.find({ number: { $lte: 12 } }).sort({ number: 1 }).select("_id number capacity").lean();
+        assert.equal((await request("/admin/layout", "PUT", { action: "move", revision: 0, number: 1, row: 4, column: 2 })).status, 401);
+        const edit = payload => request("/admin/layout", "PUT", payload, adminStage);
+        const move = { action: "move", revision: 0, number: 1, row: 4, column: 2 };
+        assert.equal((await edit(move)).status, 200);
+        assert.equal((await edit(move)).status, 409);
+        assert.equal((await edit({ action: "zone", revision: 1, id: "terrace", name: "Synthetic terrace" })).status, 200);
+        assert.equal((await edit({ action: "table", revision: 2, number: 13, capacity: 10, zone: "terrace",
+          row: 4, column: 3, active: true })).status, 200);
+        await service.initializeReservations();
+        const preservedTables = await DiningTable.find({ number: { $lte: 12 } }).sort({ number: 1 }).select("_id number capacity").lean();
+        assert.deepEqual(preservedTables, originalTables);
+        const preservedPlan = await FloorPlan.findOne({ key: service.planKey }).lean();
+        assert.equal(preservedPlan.revision, 3);
+        assert.equal(preservedPlan.positions.find(position => position.number === 1).row, 4);
+        assert.equal((await DiningTable.findOne({ number: 13 })).capacity, 10);
+        assert.equal((await Reservation.findById(fresh.reservation.id)).status, "cancelled");
+        assert.equal((await request("/", "POST", { ...body, guestCount: 3 })).status, 409);
+        testProduct = await MenuProduct.create({ name: "Synthetic preorder", price: 100, category: "Tests" });
+        const preorder = [{ productId: String(testProduct._id), qty: 2, name: "Untrusted name" }];
+        const concurrent = await Promise.all([
+          request("/", "POST", { ...body, time: "11:00", occasion: "birthday", note: "Synthetic note", preorder }),
+          request("/", "POST", { ...body, time: "11:30", preorder }),
+        ]);
+        assert.deepEqual(concurrent.map(response => response.status).sort(), [201, 409]);
+        const winner = await concurrent.find(response => response.ok).json();
+        testEventIds.push(winner.reservation.id);
+        assert.equal(winner.reservation.preorder[0].name, testProduct.name);
+        const ticket = winner.reservation.ticket;
+        assert.match(ticket, /^cafe-booking\.[a-f0-9]{24}\.[A-Za-z0-9_-]{43}$/);
+        assert.equal((await request("/admin/ticket", "POST", { ticket }, winner.token)).status, 403);
+        const checkTicket = value => request("/admin/ticket", "POST", { ticket: value }, adminStage);
+        assert.equal((await checkTicket(ticket)).status, 409);
+        assert.equal((await checkTicket(ticket.slice(0, -2) + (ticket.at(-2) === "A" ? "B" : "A") + ticket.at(-1))).status, 404);
+        assert.equal((await request("/admin/" + winner.reservation.id, "PATCH", { status: "confirmed" }, adminStage)).status, 200);
+        assert.equal((await checkTicket(ticket)).status, 200);
+        assert.equal((await edit({ action: "archive", revision: 3, number: 1 })).status, 409);
+
+        const waiting = async () => request("/waiting-list", "POST", { ...body, guestCount: 10, time: "18:00" });
+        const waitingResponses = await Promise.all([waiting(), waiting()]);
+        assert.deepEqual(waitingResponses.map(response => response.status).sort(), [201, 409]);
+        const queued = await waitingResponses.find(response => response.ok).json();
+        testEventIds.push(queued.wait.id);
+        assert.equal((await request("/waiting-list/" + queued.wait.id, "GET", null, winner.token)).status, 403);
+        assert.equal((await request("/telegram/current")).status, 403);
+        const table = await DiningTable.findOne({ number: 2 }).lean();
+        const slot = slotsFor(day, "14:30", calendar.settings);
+        const telegram = await service.createReservation(table, 2, slot, body.name, body.phone,
+          { telegramId: "12345678" });
+        testEventIds.push(String(telegram._id));
+        await service.changeReservation(telegram._id, "confirmed");
+        const reminderTime = new Date(+slot.startsAt - 30 * 60_000);
+        await service.maintainReservationQueue(reminderTime);
+        await service.maintainReservationQueue(reminderTime);
+        assert.equal((await Wait.findById(queued.wait.id)).matchedTable, 13);
+        assert.equal(await telegramAdmin.countDocuments({ entityId: String(queued.wait.id), kind: "reservation.wait_available" }), 1);
+        const jobs = await Job.find({ _id: { $in: ["new", "confirmed", "reminder"].map(kind => `reservation:${telegram._id}:${kind}`) } }).lean();
+        assert.equal(jobs.length, 3);
+        assert.ok(jobs.every(job => !job.chat && service.reservationRecipient(job.reservationRecipient) === "12345678"));
+        assert.equal((await request("/" + winner.reservation.id + "/cancel", "PATCH", null, winner.token)).status, 200);
+        assert.equal((await checkTicket(ticket)).status, 409);
+        assert.equal((await request("/waiting-list/" + queued.wait.id + "/cancel", "PATCH", null, queued.token)).status, 200);
+        await service.changeReservation(telegram._id, "cancelled");
+        assert.equal(await telegramAdmin.countDocuments({ entityId: String(telegram._id), kind: "reservation.reminder" }), 0);
+        assert.equal(await Job.countDocuments({ _id: `reservation:${telegram._id}:reminder`, due: { $exists: true } }), 0);
+        const vip = await (await request("/", "POST", {
+          ...body, tableNumber: 7, time: "16:30", deposit: { provider: "finik", status: "paid" },
+        })).json();
+        testEventIds.push(vip.reservation.id);
+        const vipRecord = await Reservation.findById(vip.reservation.id).lean();
+        assert.deepEqual(vipRecord.deposit, { provider: "finik", status: "disabled" });
+        assert.equal((await request("/" + vip.reservation.id + "/cancel", "PATCH", null, vip.token)).status, 200);
+      } finally {
+        if (testProduct) await MenuProduct.deleteOne({ _id: testProduct._id });
+        await telegramAdmin.deleteMany({ entityId: { $in: testEventIds }, kind: /^reservation\./ });
+        for (const [key, value] of [["APP_ENV", oldStage], ["SMART_TELEGRAM_ENABLED", oldSmart], ["CUSTOMER_TELEGRAM_ENABLED", oldCustomer]]) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+      }
+    });
+
     const Order = require("../src/models/Order");
     const Product = require("../src/models/Product");
     process.env.APP_ENV = "staging";
