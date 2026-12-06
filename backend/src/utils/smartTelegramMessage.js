@@ -17,13 +17,13 @@ const events = Object.freeze({
   "courier.delivered": "📦 Заказ жеткирилди",
 });
 const channelNames = { qr: "🍽 QR ресторан заказы", pickup: "🛍 Алып кетүү", delivery: "🛵 Жеткирүү" };
-const orderStatusNames = { pending: "Күтүүдө", preparing: "Даярдалууда", ready: "Даяр", served: "Аткарылды", cancelled: "Жокко чыгарылды" };
+const orderStatusNames = { pending: "Күтүүдө", confirmed: "Кабыл алынды", preparing: "Даярдалууда", ready: "Даяр", served: "Аткарылды", cancelled: "Жокко чыгарылды" };
 const orderTitles = {
   preparing: "👨‍🍳 Заказ даярдалууда", ready: "🍽 Заказ даяр",
   served: "✅ Заказ аткарылды", cancelled: "🚫 Заказ жокко чыгарылды",
 };
 const paymentNames = { cash: "Накталай", mbank: "MBANK", mbank_manual: "MBANK", bank_qr: "Банктык QR",
-  o_dengi: "О!Деньги", online: "Онлайн", card_online: "Онлайн" };
+  o_dengi: "О!Деньги", online: "Онлайн", card_online: "Онлайн", finik: "Finik QR" };
 const paymentStatuses = { pending: "Күтүүдө", review: "Текшерилүүдө", paid: "Төлөндү", failed: "Ишке ашкан жок",
   expired: "Мөөнөтү бүттү", cancelled: "Жокко чыгарылды", refunded: "Кайтарылды" };
 const dateParts = new Intl.DateTimeFormat("en-GB", {

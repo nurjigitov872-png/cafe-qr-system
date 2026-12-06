@@ -6,6 +6,7 @@ import useCustomerPreferences from "../i18n/useCustomerPreferences";
 import { paymentLabel } from "../i18n/payments";
 import { paymentRequest } from "../services/payments";
 import PaymentQrImage from "./PaymentQrImage";
+import FinikPayment from "./FinikPayment";
 import { demoPaymentPath, manualPaymentsEnabled } from "../config/payments";
 
 export default function OrderPayment({ orderId, fallback, expectedProvider }) {
@@ -30,6 +31,9 @@ export default function OrderPayment({ orderId, fallback, expectedProvider }) {
   }
 
   if (error?.status === 404 && !expectedProvider) return fallback;
+  if (matches && data.provider === "finik") {
+    return <FinikPayment key={data.id} orderId={orderId} data={data} language={language} money={money} refresh={load} />;
+  }
   return <section className="cafe-payment-note">
     {expectedProvider && <h1>{matches ? t(data.provider) + (data.demo ? " · DEMO" : "") : t("payment")}</h1>}
     {(error || reportError || (data && !matches)) && <p role="alert">{t("error")}</p>}

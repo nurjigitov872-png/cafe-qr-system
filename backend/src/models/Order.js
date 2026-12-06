@@ -9,9 +9,14 @@ const paymentSchema = new mongoose.Schema({
   status: { type: String, enum: statuses, required: true },
   providerLocked: Boolean,
   expiresAt: Date,
+  finikUrl: { type: String, select: false },
+  finikLease: { type: String, select: false },
+  finikLeaseUntil: { type: Date, select: false },
+  finikAccountId: { type: String, select: false },
+  finikDispatched: { type: Boolean, select: false },
   qrAsset: String,
   recipient: String,
-  history: [new mongoose.Schema({ eventId: String, status: String, at: Date, source: String, actor: String, bankTransaction: String }, { _id: false })],
+  history: [new mongoose.Schema({ eventId: String, status: String, at: Date, source: String, actor: String, bankTransaction: String, finikTransactionId: String }, { _id: false })],
 }, { _id: false });
 
 
@@ -83,7 +88,7 @@ const orderSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ["pending", "preparing", "ready", "served", "cancelled"],
+      enum: ["awaiting_payment", "payment_expired", "confirmed", "pending", "preparing", "ready", "served", "cancelled"],
       default: "pending",
     },
     totalAmount: { type: Number, required: true, default: 0 },
@@ -105,6 +110,14 @@ const orderSchema = new mongoose.Schema(
 );
 
 orderSchema.pre("validate", function () {
+  if (this.isNew && this.payment?.provider === "finik") {
+    if (this.status !== "awaiting_payment" || this.payment.status !== "pending" ||
+        this.paymentStatus !== "pending" || this.paymentMethod !== "online" ||
+        this.payment.amount !== Math.round(this.totalAmount * 100) ||
+        this.payment.amount <= 0 || !this.payment.expiresAt) {
+      this.invalidate("payment", "New Finik orders require an unpaid payment attempt");
+    }
+  }
   if (this.isNew && enabled() && !this.payment) {
     this.payment = newPayment(this.totalAmount);
     this.paymentMethod = "cash";

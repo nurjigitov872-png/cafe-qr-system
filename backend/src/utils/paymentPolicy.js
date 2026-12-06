@@ -4,7 +4,8 @@ const { CashPaymentProvider, ManualQRProvider, DemoPaymentProvider } = require("
 const enabled = (env = process.env) => env.APP_ENV === "staging" && env.SMART_PAYMENT_ENABLED === "true";
 const manualEnabled = (env = process.env) => enabled(env) && env.SMART_PAYMENT_MANUAL_ENABLED === "true";
 const demo = DemoPaymentProvider(verifyDemoEvent);
-const providers = Object.freeze({ cash: CashPaymentProvider, mbank_manual: ManualQRProvider, mbank: demo, o_dengi: demo, bank_qr: demo });
+const finik = Object.freeze({ id: "finik", demo: true, settlement: "webhook" });
+const providers = Object.freeze({ cash: CashPaymentProvider, mbank_manual: ManualQRProvider, mbank: demo, o_dengi: demo, bank_qr: demo, finik });
 const checkoutProviders = ["cash", "mbank", "bank_qr"];
 const demoLifetime = 30 * 60_000;
 const statuses = ["pending", "review", "paid", "failed", "expired", "cancelled", "refunded"];
@@ -12,8 +13,12 @@ const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{1
 const validProvider = value => typeof value === "string" && Object.hasOwn(providers, value);
 
 function checkoutProvider(body) {
+  if (body?.paymentProvider === "finik" && !enabled()) {
+    const { BookingError } = require("./bookingTime");
+    throw new BookingError(503, "finik_unavailable");
+  }
   if (!enabled() || body?.paymentProvider === undefined) return undefined;
-  if (!checkoutProviders.includes(body.paymentProvider) && !(manualEnabled() && body.paymentProvider === ManualQRProvider.id)) {
+  if (body.paymentProvider !== "finik" && !checkoutProviders.includes(body.paymentProvider) && !(manualEnabled() && body.paymentProvider === ManualQRProvider.id)) {
     const { BookingError } = require("./bookingTime");
     throw new BookingError(400, "invalid_payment_provider");
   }

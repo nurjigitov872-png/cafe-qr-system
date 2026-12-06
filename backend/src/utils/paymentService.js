@@ -3,10 +3,20 @@ const settings = require("./paymentSettings");
 const { MBankApiProvider, ManualQRProvider } = require("./paymentProviders");
 const { BookingError } = require("./bookingTime");
 
-const activeOrders = ["pending", "preparing", "ready", "served"];
+const activeOrders = ["pending", "confirmed", "preparing", "ready", "served"];
 
 async function checkout(total, provider) {
   if (!provider) return {};
+  if (provider === "finik") {
+    const finik = require("./finikCheckout");
+    const credentials = await finik.configured();
+    if (!credentials || !Number.isSafeInteger(Math.round(total * 100)) || Math.round(total * 100) <= 0) {
+      throw new BookingError(503, "finik_unavailable");
+    }
+    return { status: "awaiting_payment", paymentMethod: "online", payment: {
+      ...policy.newPayment(total, provider), expiresAt: new Date(Date.now() + finik.lifetime), finikAccountId: credentials.accountId,
+    } };
+  }
   if (["mbank", ManualQRProvider.id].includes(provider)) {
     const config = await settings.current();
     if ((config.mode === "manual") !== (provider === ManualQRProvider.id)) {

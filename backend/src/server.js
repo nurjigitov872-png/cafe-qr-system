@@ -159,6 +159,10 @@ function startServer(config) {
         } catch {
           console.warn("Smart payments unavailable. Check MongoDB payment indexes.");
         }
+        if (app.get("paymentsReady")) {
+          try { await require("./utils/finikWorker").startFinikWorker(app); }
+          catch { console.warn("Finik unavailable. Check staging configuration and MongoDB transactions."); }
+        }
       }
 
       if (smartTelegram?.enabled()) {

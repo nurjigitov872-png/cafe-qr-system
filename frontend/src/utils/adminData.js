@@ -34,7 +34,8 @@ export function buildAnalytics(orders, now = new Date()) {
   const products = new Map();
   let todayOrders = 0, todayRevenue = 0, weeklyOrders = 0, weeklyRevenue = 0;
   for (const order of orders) {
-    if (Object.hasOwn(statuses, order.status)) statuses[order.status]++;
+    const status = order.status === "confirmed" ? "pending" : order.status;
+    if (Object.hasOwn(statuses, status)) statuses[status]++;
     const key = dateKey(order.createdAt);
     const day = byDay.get(key);
     if (key === today) todayOrders++;
@@ -57,7 +58,8 @@ export const KITCHEN_NEXT = { pending: "preparing", preparing: "ready", ready: "
 export const KITCHEN_ACTIONS = { pending: "Күтүүгө кайтаруу", preparing: "Даярдоону баштоо", ready: "Даяр деп белгилөө", served: "Берилди деп белгилөө" };
 export function kitchenQueue(orders, status) {
   const time = order => { const value = order.createdAt ? new Date(order.createdAt).getTime() : NaN; return Number.isFinite(value) ? value : Infinity; };
-  return orders.filter(order => order.status === status).sort((a, b) => time(a) - time(b) || String(a._id).localeCompare(String(b._id)));
+  return orders.filter(order => order.status === status || (status === "pending" && order.status === "confirmed"))
+    .sort((a, b) => time(a) - time(b) || String(a._id).localeCompare(String(b._id)));
 }
 export function kitchenWait(createdAt, now = Date.now()) {
   const timestamp = createdAt ? new Date(createdAt).getTime() : NaN;

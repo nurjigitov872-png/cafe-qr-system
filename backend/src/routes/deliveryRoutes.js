@@ -1,5 +1,6 @@
 const express = require("express");
 const telegram = require("../utils/smartTelegram");
+const { publishFulfillableOrder, fulfillmentFilter } = require("../utils/finikFulfillment");
 const bcrypt = require("bcryptjs");
 const crypto = require("node:crypto");
 const mongoose = require("mongoose");
@@ -80,9 +81,11 @@ router.post("/reverse-geocode", handle(async (req, res) => {
 router.post("/orders", handle(async (req, res) => {
   const { order, created } = await service.checkout(req.body, req.get("Idempotency-Key"), orderNow(req), req.app.get("restaurantOrderHours"), req.telegramCustomerId);
   if (created) {
-    emit(req, order, "delivery:updated", "order:new");
-    await req.app.get("customerTelegram")?.publish("order.new", order);
-    void telegram.publish("order.new", order);
+    await publishFulfillableOrder(order, async () => {
+      emit(req, order, "delivery:updated", "order:new");
+      await req.app.get("customerTelegram")?.publish("order.new", order);
+      void telegram.publish("order.new", order);
+    });
   }
   res.status(created ? 201 : 200).json({ order: service.view(order), orderToken: signToken({ role: "customer" }, order._id) });
 }));
@@ -156,7 +159,7 @@ router.get("/admin/orders", requireAdmin, handle(async (req, res) => {
   const states = ["unassigned", ...service.activeStates, "delivered", "cancelled"];
   if (filter && !states.includes(filter)) throw new BookingError(400, "invalid");
   if (req.query.dashboard === "true") return dashboard(req, res, filter);
-  const orders = await Order.find({ channel: "delivery", ...(filter && { deliveryState: filter }) })
+  const orders = await Order.find({ ...fulfillmentFilter, channel: "delivery", ...(filter && { deliveryState: filter }) })
     .select("+deliveryGps +deliveryContact").sort({ createdAt: -1 }).limit(100);
   const config = await service.settings();
   res.json(orders.map(order => ({ ...service.view(order), tracking: service.tracking(order, config) })));
@@ -179,7 +182,7 @@ async function dashboard(req, res, state) {
       (courier && (typeof courier !== "string" || !service.objectId.test(courier)))) {
     throw new BookingError(400, "invalid");
   }
-  const base = { channel: "delivery" };
+  const base = { ...fulfillmentFilter, channel: "delivery" };
   const match = { ...base, ...(state && { deliveryState: state }), ...(courier && { courierId: courier }) };
   if (!state && phase === "active") match.deliveryState = { $in: ["unassigned", ...service.activeStates] };
   if (!state && phase === "history") match.deliveryState = { $in: ["delivered", "cancelled"] };

@@ -26,7 +26,7 @@ export default function DeliveryOrder() {
     {order && <>
       {order.deliveryDemo && <p>DEMO</p>}
       <p role="status">{d(order.deliveryState)} · {t(CUSTOMER_STATUSES[order.status] || order.status)}</p>
-      {order.estimatedReadyAt && ["pending", "preparing"].includes(order.status) && <>
+      {order.estimatedReadyAt && ["pending", "confirmed", "preparing"].includes(order.status) && <>
         <p>{kitchenLabel(language, "estimate")} · {bookingTime(order.estimatedReadyAt, language)} (UTC+6)</p>
         <p>{kitchenLabel(language, "note")}</p>
       </>}

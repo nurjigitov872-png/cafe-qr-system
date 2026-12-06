@@ -144,6 +144,7 @@ async function checkout(body, requestId, now, hours, telegramCustomerId) {
         telegramCustomerId,
         ...priced, totalAmount, orderType: "delivery", channel: "delivery", deliveryState: "unassigned",
         ...await payments.checkout(totalAmount, provider),
+        ...(provider === "finik" && { deliveryState: "awaiting_payment" }),
         deliveryProvider: "internal", deliveryFee, deliveryDistanceKm: distanceKm, deliveryMinutes, deliveryDemo: demo,
         deliveryRevision: 0, deliveryRequestKey, deliveryFingerprint, deliveryContact: encodeContact(contact),
         deliveryCode: crypto.randomBytes(6).toString("hex").toUpperCase(),

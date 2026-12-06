@@ -51,6 +51,9 @@ export function CafeFrame({
   return <div className="cafe-customer cafe-result-page" lang={language} data-theme={theme}>{!miniApp && <header className="cafe-result-header"><Link to={menuPath || (table ? "/table/" + table + menuSuffix : "/")} aria-label={t("Менюга кайтуу")}><CafeBrand /></Link><CafePreferences /></header>}<main className="cafe-result-main">{children}</main><footer className="cafe-footer">{t("Жакшы даам. Жылуу маанай.")}</footer></div>;
 }
 export const CUSTOMER_STATUSES = {
+  awaiting_payment: "Төлөнө элек",
+  payment_expired: "Мөөнөтү бүттү",
+  confirmed: "Заказ кабыл алынды",
   pending: "Күтүлүүдө",
   preparing: "Даярдалууда",
   ready: "Даяр",

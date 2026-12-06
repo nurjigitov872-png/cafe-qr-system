@@ -24,7 +24,7 @@ export default function AdminLayout({ title, subtitle, actions, children }) {
   const navLinks = [...links];
   if (reservationsEnabled) navLinks.push(["reservations", reservationLabel(language, "calendar"), "qr"]);
   if (deliveryEnabled) navLinks.push(["logistics", deliveryLabel(language, "logistics"), "orders"]);
-  if (paymentsEnabled) navLinks.push(["payments", paymentLabel(language, "title"), "orders"]);
+  if (paymentsEnabled) navLinks.push(["payments", paymentLabel(language, "title"), "orders"], ["payment-integrations", "Finik", "orders"]);
   if (customerTelegramEnabled) navLinks.push(["telegram-marketing", "Telegram Marketing", "orders"]);
   if (smartTelegramEnabled) navLinks.push(["telegram", "Telegram", "orders"]);
   const location = useLocation(), navigate = useNavigate();

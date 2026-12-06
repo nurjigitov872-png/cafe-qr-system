@@ -10,7 +10,7 @@ export default function PreparationEstimate({ order, language, onSaved }) {
   const [custom, setCustom] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
-  if (!["pending", "preparing"].includes(order.status)) return null;
+  if (!["pending", "confirmed", "preparing"].includes(order.status)) return null;
   const t = key => kitchenLabel(language, key);
   const submit = async event => {
     event.preventDefault();

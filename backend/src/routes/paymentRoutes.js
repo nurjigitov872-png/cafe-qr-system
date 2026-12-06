@@ -5,6 +5,8 @@ const Order = require("../models/Order");
 const { getSecret, requireAdmin, requireOrderAccess } = require("../middleware/auth");
 const telegram = require("../utils/smartTelegram");
 const policy = require("../utils/paymentService");
+const finik = require("../utils/finikCheckout");
+const { settleFinikWebhook } = require("../utils/finikSettlement");
 
 const router = express.Router();
 const projection = "_id channel status payment createdAt";
@@ -22,6 +24,7 @@ function view(order, history = false) {
     currency: payment.currency, provider: payment.provider, status,
     demo: policy.providers[payment.provider].demo, expiresAt: payment.expiresAt,
     orderCancelled: order.status === "cancelled",
+    ...(payment.provider === "finik" && { retryAvailable: status === "expired" && payment.finikDispatched !== true }),
     ...(payment.provider === manual && { recipient: payment.recipient, qrAvailable: policy.manualEnabled() && status === "pending" && !!payment.qrAsset }),
     ...(history && { history: payment.history ?? [], createdAt: order.createdAt ?? _id.getTimestamp?.() }),
   };
@@ -56,9 +59,17 @@ router.use((req, res, next) => {
   next();
 });
 
+router.post("/finik/webhook", express.raw({ type: "application/json", limit: "16kb", inflate: false }), handle(async (req, res) => {
+  const origin = finik.origins();
+  if (!origin || !req.app.get("finikReady")) return res.sendStatus(503);
+  if (req.originalUrl.includes("?")) return res.sendStatus(400);
+  const result = await settleFinikWebhook(req.headers, req.body, origin.backend.host);
+  res.sendStatus(result === "invalid" ? 401 : 200);
+}));
+
 router.post("/demo/webhook/:provider", express.raw({ type: "application/json", limit: "8kb", inflate: false }), handle(async (req, res) => {
   const provider = req.params.provider;
-  if (!policy.validProvider(provider) || !policy.providers[provider].demo) return res.sendStatus(404);
+  if (!policy.validProvider(provider) || !policy.providers[provider].verifyWebhook) return res.sendStatus(404);
   const event = policy.providers[provider].verifyWebhook(provider, req.body, req.get("X-Payment-Timestamp"),
     req.get("X-Payment-Signature"), process.env.SMART_PAYMENT_DEMO_WEBHOOK_SECRET);
   if (!event) return res.sendStatus(401);
@@ -79,6 +90,7 @@ router.post("/demo/webhook/:provider", express.raw({ type: "application/json", l
   return res.sendStatus(replay ? 204 : 409);
 }));
 
+router.use("/admin/integrations", express.json({ limit: "16kb" }), require("./finikAdminRoutes"));
 router.use(express.json({ limit: "8kb" }));
 router.use("/demo/qr", (_req, res, next) => {
   res.set("Referrer-Policy", "no-referrer");
@@ -132,9 +144,14 @@ async function sendImage(res, assetId) {
   res.set("X-Content-Type-Options", "nosniff").type("png").send(bytes);
 }
 
-router.get("/options", handle(async (_req, res) => {
+router.get("/options", handle(async (req, res) => {
   const { mode } = await policy.settings.current();
-  res.json({ mbankProvider: mode === "manual" ? manual : "mbank" });
+  res.json({ mbankProvider: mode === "manual" ? manual : "mbank", finik: Boolean(req.app.get("finikReady") && await finik.configured()) });
+}));
+
+router.post("/orders/:id/finik", requireOrderAccess, handle(async (req, res) => {
+  if (req.auth.role !== "customer" || !req.app.get("finikReady")) return res.sendStatus(403);
+  res.json({ url: await finik.start(req.params.id) });
 }));
 
 router.get("/admin/settings", requireManual, requireAdmin, handle(async (_req, res) => {
@@ -253,11 +270,14 @@ router.post("/admin/:id/cash", requireAdmin, handle(async (req, res) => {
 }));
 
 router.get("/orders/:id", requireOrderAccess, handle(async (req, res) => {
-  const order = await Order.findById(req.params.id).select(noHistory);
+  const order = await Order.findById(req.params.id).select(noHistory + " payment.finikDispatched payment.finikUrl");
   if (!order?.payment?.id) return res.sendStatus(404);
   const payment = view(order);
   if (payment.status === "pending" && qr.providers.includes(payment.provider) && payment.expiresAt) {
     payment.qrToken = qr.issue(order.payment, getSecret());
+  }
+  if (payment.status === "pending" && payment.provider === "finik" && req.auth.role === "customer" && order.payment.finikUrl) {
+    payment.url = order.payment.finikUrl;
   }
   res.json(payment);
 }));

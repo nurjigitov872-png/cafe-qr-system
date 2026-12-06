@@ -6,7 +6,7 @@ const restaurantClock = new Intl.DateTimeFormat("en-GB", {
 const defaultOrderHours = Object.freeze({ opensAt: "09:00", closesAt: "23:00" });
 const clockPattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const smartKitchenEnabled = () => process.env.APP_ENV === "staging";
-const activePreparationStatuses = ["pending", "preparing"];
+const activePreparationStatuses = ["pending", "confirmed", "preparing"];
 
 function orderNow(req) {
   return req.app.get("orderClock")?.() ?? Date.now();

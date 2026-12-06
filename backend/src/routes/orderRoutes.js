@@ -1,6 +1,7 @@
 const express = require("express");
 const { createHmac } = require("node:crypto");
 const paymentPolicy = require("../utils/paymentService");
+const { fulfillmentFilter, publishFulfillableOrder } = require("../utils/finikFulfillment");
 const router = express.Router();
 const Order = require("../models/Order");
 const { pickupEnabled, pickupOrderView } = require("../utils/pickup");
@@ -13,7 +14,7 @@ const { sendOrderNotification } = require("../utils/telegram");
 
 router.get("/dashboard/stats", requireAdmin, async (req, res) => {
   try {
-    const orders = await Order.find().sort({ createdAt: -1 });
+    const orders = await Order.find(fulfillmentFilter).sort({ createdAt: -1 });
 
     const today = new Date();
     today.setHours(0, 0, 0, 0);
@@ -28,7 +29,7 @@ router.get("/dashboard/stats", requireAdmin, async (req, res) => {
     }, 0);
 
     const totalByStatus = {
-      pending: orders.filter((o) => o.status === "pending").length,
+      pending: orders.filter((o) => ["pending", "confirmed"].includes(o.status)).length,
       preparing: orders.filter((o) => o.status === "preparing").length,
       ready: orders.filter((o) => o.status === "ready").length,
       served: orders.filter((o) => o.status === "served").length,
@@ -64,9 +65,9 @@ router.get("/dashboard/stats", requireAdmin, async (req, res) => {
 router.get("/", requireAdmin, async (req, res) => {
   try {
     const filter = {};
-    if (req.query.status) filter.status = req.query.status;
+    if (req.query.status) filter.status = req.query.status === "pending" ? { $in: ["pending", "confirmed"] } : req.query.status;
 
-    const orders = await Order.find(filter).sort({ createdAt: -1 });
+    const orders = await Order.find({ $and: [fulfillmentFilter, filter] }).sort({ createdAt: -1 });
     res.json(orders);
   } catch (error) {
     console.error("GET ORDERS ERROR:");
@@ -116,6 +117,7 @@ router.post("/", async (req, res) => {
     const provider = paymentPolicy.checkoutProvider(body);
     const orderType = ["takeaway", "delivery"].includes(body.orderType) ? body.orderType : "dinein";
     const requestKey = paymentPolicy.enabled() ? req.get("Idempotency-Key") : undefined;
+    if (provider === "finik" && !requestKey) return res.status(400).json({ code: "invalid_idempotency_key" });
     if (requestKey !== undefined && !paymentPolicy.uuid.test(requestKey)) {
       return res.status(400).json({ code: "invalid_idempotency_key" });
     }
@@ -143,8 +145,8 @@ router.post("/", async (req, res) => {
         telegramCustomerId: req.telegramCustomerId,
         tableNumber, items: cleanItems, comment, orderType,
         paymentMethod: provider ? (provider === "cash" ? "cash" : "online") : body.paymentMethod === "online" ? "online" : "cash",
-        ...await paymentPolicy.checkout(totalAmount, provider),
         paymentStatus: "pending", status: "pending", totalAmount,
+        ...await paymentPolicy.checkout(totalAmount, provider),
         ...(requestKey && { qrPaymentRequest: requestKey, qrPaymentFingerprint: fingerprint }),
       });
     } catch (error) {
@@ -152,18 +154,17 @@ router.post("/", async (req, res) => {
       throw error;
     }
 
-    const io = req.app.get("io");
-    if (io) {
-      io.to(["admin", "kitchen", "waiter"]).emit("order:new", order);
-      io.to(["admin", "kitchen", "waiter"]).emit("new-order", order);
-    }
-
-    await req.app.get("customerTelegram")?.publish("order.new", order);
-    await req.app.get("notifications")?.publish("order.new", order);
-
-    // Notification failure must not turn a saved order into an HTTP error.
-    if (telegram.enabled()) void telegram.publish("order.new", order);
-    else await sendOrderNotification(order);
+    await publishFulfillableOrder(order, async () => {
+      const io = req.app.get("io");
+      if (io) {
+        io.to(["admin", "kitchen", "waiter"]).emit("order:new", order);
+        io.to(["admin", "kitchen", "waiter"]).emit("new-order", order);
+      }
+      await req.app.get("customerTelegram")?.publish("order.new", order);
+      await req.app.get("notifications")?.publish("order.new", order);
+      if (telegram.enabled()) void telegram.publish("order.new", order);
+      else await sendOrderNotification(order);
+    });
 
     const orderToken = signToken({ role: "customer" }, order._id);
     res.status(201).json({ success: true, order, orderToken });
@@ -220,7 +221,8 @@ router.patch("/:id/status", requireAdmin, async (req, res) => {
 
     // Keep the existing QR status update atomic and route Pickup through its own transitions.
     let changed = await Order.findOneAndUpdate(
-      { _id: req.params.id, channel: { $nin: ["pickup", "delivery"] }, status: { $ne: status } },
+      { _id: req.params.id, channel: { $nin: ["pickup", "delivery"] },
+        $and: [fulfillmentFilter, { status: { $ne: status } }] },
       { status },
       { new: true },
     );
@@ -228,10 +230,10 @@ router.patch("/:id/status", requireAdmin, async (req, res) => {
     if (current?.channel === "pickup") {
       if (!pickupEnabled() || !req.app.get("pickupReady")) return res.sendStatus(404);
       if (status === current.status) return res.json(current);
-      const transitions = { pending: ["preparing", "cancelled"], preparing: ["ready", "cancelled"], ready: ["cancelled"] };
+      const transitions = { pending: ["preparing", "cancelled"], confirmed: ["preparing", "cancelled"], preparing: ["ready", "cancelled"], ready: ["cancelled"] };
       if (!transitions[current.status]?.includes(status)) return res.status(409).json({ message: "Pickup status transition rejected" });
       changed = await Order.findOneAndUpdate(
-        { _id: req.params.id, channel: "pickup", status: current.status },
+        { ...fulfillmentFilter, _id: req.params.id, channel: "pickup", status: current.status },
         { $set: { status }, ...(status === "cancelled" && { $unset: { pickupContact: 1 } }) },
         { new: true },
       );
@@ -240,10 +242,10 @@ router.patch("/:id/status", requireAdmin, async (req, res) => {
     if (current?.channel === "delivery") {
       if (process.env.APP_ENV !== "staging" || process.env.DELIVERY_ENABLED !== "true" || !req.app.get("deliveryReady")) return res.sendStatus(404);
       if (status === current.status) return res.json(current);
-      const next = { pending: "preparing", preparing: "ready" };
+      const next = { pending: "preparing", confirmed: "preparing", preparing: "ready" };
       if (next[current.status] !== status) return res.status(409).json({ code: "invalid_transition" });
       changed = await Order.findOneAndUpdate({
-        _id: req.params.id, channel: "delivery", status: current.status,
+        ...fulfillmentFilter, _id: req.params.id, channel: "delivery", status: current.status,
       }, { $set: { status } }, { new: true });
       if (!changed) return res.status(409).json({ code: "conflict" });
     }
@@ -276,7 +278,7 @@ router.patch("/:id/status", requireAdmin, async (req, res) => {
 router.patch("/:id/cancel", requireOrderAccess, async (req, res) => {
   try {
     const order = await Order.findOneAndUpdate(
-      { _id: req.params.id, status: "pending",
+      { ...fulfillmentFilter, _id: req.params.id, status: "pending",
         channel: { $nin: !pickupEnabled() || !req.app.get("pickupReady") ? ["delivery", "pickup"] : ["delivery"] } },
       { $set: { status: "cancelled" }, $unset: { pickupContact: 1 } },
       { new: true }

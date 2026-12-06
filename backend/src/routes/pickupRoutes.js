@@ -1,5 +1,6 @@
 const express = require("express");
 const telegram = require("../utils/smartTelegram");
+const { publishFulfillableOrder } = require("../utils/finikFulfillment");
 const Order = require("../models/Order");
 const { requireAdmin, signToken } = require("../middleware/auth");
 const { BookingError } = require("../utils/bookingTime");
@@ -45,14 +46,14 @@ router.post("/", handle(async (req, res) => {
     req.body, req.get("Idempotency-Key"), orderNow(req), req.app.get("restaurantOrderHours"), req.telegramCustomerId,
   );
   const view = pickupOrderView(order);
-  if (created) await publish(req, "order.new", order, view);
+  if (created) await publishFulfillableOrder(order, () => publish(req, "order.new", order, view));
   res.status(created ? 201 : 200).json({ order: view, orderToken: signToken({ role: "customer" }, order._id) });
 }));
 
 router.get("/:id/contact", requireAdmin, handle(async (req, res) => {
   if (!/^[a-f0-9]{24}$/i.test(req.params.id)) throw new BookingError(400, "invalid");
   const order = await Order.findOne({
-    _id: req.params.id, channel: "pickup", status: { $in: ["pending", "preparing", "ready"] },
+    _id: req.params.id, channel: "pickup", status: { $in: ["pending", "confirmed", "preparing", "ready"] },
   }).select("+pickupContact");
   if (!order?.pickupContact) throw new BookingError(404, "missing");
   res.json(revealPickupContact(order.pickupContact));

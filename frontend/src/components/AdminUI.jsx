@@ -21,7 +21,10 @@ const paths = {
  alert: "M12 3 2 21h20z M12 9v5 M12 17v1", table: "M3 6h18v5H3z M5 11v9 M19 11v9 M8 16h8"
 };
 export function Icon({ name, size = 20, ...props }) { return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}><path d={paths[name] || paths.orders} /></svg>; }
-export function StatusBadge({ status }) { return <span className={"pos-status pos-status--" + status}><span />{STATUS_LABELS[status] || "Белгисиз"}</span>; }
+export function StatusBadge({ status }) {
+  const label = status === "confirmed" ? "Кабыл алынды" : STATUS_LABELS[status] || "Белгисиз";
+  return <span className={"pos-status pos-status--" + (status === "confirmed" ? "pending" : status)}><span />{label}</span>;
+}
 export function EmptyState({ title = "Маалымат жок", detail = "Жаңы маалымат келгенде ушул жерде көрсөтүлөт.", icon = "orders" }) { return <div className="pos-empty"><span className="pos-empty-icon"><Icon name={icon} size={24} /></span><strong>{title}</strong><p>{detail}</p></div>; }
 export function DataNotice({ loading, error, onRetry }) { if (error) return <div className="pos-alert" role="alert"><Icon name="alert" /><span>{error}</span>{onRetry && <button className="pos-button pos-button--quiet" onClick={onRetry}>Кайра аракет кылуу</button>}</div>; if (loading) return <div className="pos-loading" role="status"><span className="pos-spinner" />Маалымат жүктөлүүдө…</div>; return null; }
 export function RefreshButton({ loading, onClick }) { return <button className="pos-button pos-button--quiet" onClick={onClick} disabled={loading}><Icon name="refresh" />Жаңыртуу</button>; }

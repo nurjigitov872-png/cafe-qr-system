@@ -56,6 +56,7 @@ const words = {
 };
 
 export function paymentLabel(language, key) {
+  if (key === "finik") return "Finik QR";
   if (key === "mbank" || key === "mbank_manual") return "MBANK";
   if (key === "o_dengi") return "О!Деньги";
   return words[key]?.[Math.max(0, ["ky", "ru", "en", "tr"].indexOf(language))] ?? key;

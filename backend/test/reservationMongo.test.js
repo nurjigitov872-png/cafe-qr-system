@@ -1029,6 +1029,188 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
         delete process.env.SMART_TELEGRAM_ENABLED;
       }
     });
+    await t.test("Finik settlement is atomic across concurrent webhooks and restart recovery", async () => {
+      const Order = require("../src/models/Order");
+      const { settleFinikWebhook } = require("../src/utils/finikSettlement");
+      const { startFinikWorker } = require("../src/utils/finikWorker");
+      const { fulfillmentFilter } = require("../src/utils/finikFulfillment");
+      const host = "finik-backend.invalid";
+      const saved = Object.fromEntries(["APP_ENV", "CLIENT_URL", "FINIK_PUBLIC_ORIGIN", "FINIK_CREDENTIALS_MASTER_KEY",
+        "SMART_TELEGRAM_ENABLED", "SMART_PAYMENT_ENABLED", "FINIK_SUPER_ADMIN_USERNAME", "FINIK_SUPER_ADMIN_PASSWORD_HASH"]
+        .map(key => [key, process.env[key]]));
+      Object.assign(process.env, { APP_ENV: "staging", CLIENT_URL: "https://finik-frontend.invalid", FINIK_PUBLIC_ORIGIN: "https://" + host,
+        FINIK_CREDENTIALS_MASTER_KEY: crypto.randomBytes(32).toString("hex"), SMART_TELEGRAM_ENABLED: "true", SMART_PAYMENT_ENABLED: "true" });
+      const keypair = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+      const events = mongoose.connection.collection("finik_webhook_events");
+      const outbox = mongoose.connection.collection("finik_order_outbox");
+      const telegram = mongoose.connection.collection("smartTelegramEvents");
+      const now = new Date();
+      const orderFor = expiresAt => Order.create({
+        tableNumber: 1, items: [{ name: "Test tea", qty: 1, price: 4.57 }], status: "awaiting_payment",
+        totalAmount: 4.57, paymentMethod: "online", payment: { id: crypto.randomUUID(), amount: 457,
+          currency: "KGS", provider: "finik", status: "pending", expiresAt },
+      });
+      function callback(order, transactionId, amount = 4.57, tampered = false) {
+        const body = JSON.stringify({ amount, fields: { paymentId: order.payment.id }, status: "succeeded", transactionId });
+        const timestamp = String(+now);
+        const canonical = ["post", "/api/payments/finik/webhook", "host:" + host + "&x-api-timestamp:" + timestamp, body].join("\n");
+        const signature = crypto.sign("RSA-SHA256", Buffer.from(canonical), keypair.privateKey).toString("base64");
+        return settleFinikWebhook({ host, "x-api-timestamp": timestamp, signature },
+          Buffer.from(tampered ? body.replace("succeeded", "success") : body), host, now, keypair.publicKey);
+      }
+      let stop;
+      let finikServer;
+      try {
+        const masterKey = process.env.FINIK_CREDENTIALS_MASTER_KEY;
+        delete process.env.FINIK_CREDENTIALS_MASTER_KEY;
+        assert.equal(await startFinikWorker({ set: () => assert.fail("Finik must stay disabled") }), undefined);
+        assert.equal((await (await call("/payments/options")).json()).finik, false);
+        const checkoutPaths = [
+          ["/orders", { ...checkout, tableNumber: 1 }],
+          ["/pickup", checkout],
+          ["/delivery/orders", deliveryInput],
+        ];
+        orderClock = Date.parse(day + "T12:00:00+06:00");
+        const beforeDisabledOrders = await Order.countDocuments();
+        const beforeDisabledEvents = socketEvents.length;
+        const beforeDisabledMessages = await telegram.countDocuments();
+        for (const flag of ["false", "true"]) {
+          process.env.SMART_PAYMENT_ENABLED = flag;
+          for (const [path, payload] of checkoutPaths) {
+            const result = await call(path, "POST", { ...payload, paymentProvider: "finik" }, null, crypto.randomUUID());
+            assert.equal(result.status, 503);
+            assert.equal((await result.json()).code, "finik_unavailable");
+          }
+        }
+        assert.equal(await Order.countDocuments(), beforeDisabledOrders);
+        assert.equal(socketEvents.length, beforeDisabledEvents);
+        assert.equal(await telegram.countDocuments(), beforeDisabledMessages);
+        process.env.FINIK_CREDENTIALS_MASTER_KEY = masterKey;
+
+        await events.createIndex({ receivedAt: -1 });
+        await outbox.createIndex({ nextAttemptAt: 1 });
+        await mongoose.connection.collection("finik_test_payments").createIndex({ expiresAt: 1 }, { expireAfterSeconds: 86400 });
+        const awaiting = await orderFor(new Date(+now + 60_000));
+        const expired = await orderFor(new Date(+now - 60_000));
+        const orderId = String(awaiting._id);
+        assert.equal(await Order.countDocuments({ ...fulfillmentFilter, _id: awaiting._id }), 0);
+        assert.equal(await telegram.countDocuments({ entityId: orderId }), 0);
+        assert.equal(await callback(awaiting, "finik-invalid-signature", 4.57, true), "invalid");
+        assert.equal(await callback(awaiting, "finik-wrong-amount", 4.56), "needs_review");
+        assert.equal(await callback(expired, "finik-late"), "late");
+        assert.equal((await Order.findById(expired._id)).payment.status, "pending");
+        assert.equal(await outbox.countDocuments(), 0);
+        const outcomes = await Promise.all([
+          callback(awaiting, "finik-success"), callback(awaiting, "finik-success"), callback(awaiting, "finik-competing"),
+        ]);
+        assert.equal(outcomes.filter(result => result === "confirmed").length, 1);
+        assert.ok(outcomes.every(result => ["confirmed", "needs_review", "duplicate"].includes(result)));
+        assert.equal(await events.countDocuments({ outcome: "confirmed" }), 1);
+        assert.equal(await outbox.countDocuments({ _id: orderId, status: "queued" }), 1);
+        assert.equal(await telegram.countDocuments({ entityId: orderId, kind: "order.new", state: "queued" }), 1);
+        assert.equal((await Order.findById(awaiting._id)).status, "confirmed");
+        assert.equal((await Order.findById(awaiting._id)).paymentStatus, "paid");
+        assert.equal(await Order.countDocuments({ ...fulfillmentFilter, _id: awaiting._id }), 1);
+        const emitted = [];
+        const app = { set() {}, get: key => key === "io" ? { to: () => ({ emit: event => emitted.push(event) }) } : undefined };
+        stop = await startFinikWorker(app);
+        for (let i = 0; i < 40 && !await outbox.findOne({ _id: orderId, status: "done" }); i++) {
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
+        assert.equal(await outbox.countDocuments({ _id: orderId, status: "done" }), 1);
+        assert.deepEqual(emitted, ["order:new", "order:updated"]);
+        assert.equal((await Order.findById(expired._id)).status, "payment_expired");
+        assert.equal(require("../src/utils/paymentService").countsTowardRevenue(await Order.findById(awaiting._id)), false);
+
+        const mockFetch = global.fetch;
+        let creates = 0;
+        t.mock.method(global, "fetch", async (url, options) => {
+          if (url !== "https://beta.api.acquiring.averspay.kg/v1/payment") return mockFetch(url, options);
+          creates++;
+          assert.equal(JSON.parse(options.body).Amount, 4.57);
+          return new Response(null, { status: 302, headers: { location: "https://beta.qr.finik.kg/#synthetic" } });
+        });
+        const betaApp = express();
+        betaApp.set("paymentsReady", true);
+        betaApp.set("finikReady", true);
+        betaApp.use("/api/payments", require("../src/routes/paymentRoutes"));
+        finikServer = betaApp.listen(0, "127.0.0.1");
+        await new Promise(resolve => finikServer.once("listening", resolve));
+        const callFinik = (path, method, payload, token) => fetch("http://127.0.0.1:" + finikServer.address().port + "/api/payments" + path, {
+          method, headers: { "Content-Type": "application/json", ...(token && { Authorization: "Bearer " + token }) },
+          body: payload && JSON.stringify(payload),
+        });
+        const adminToken = signToken({ role: "admin" }, process.env.ADMIN_USERNAME);
+        assert.equal((await callFinik("/admin/integrations")).status, 401);
+        assert.equal((await callFinik("/admin/integrations", "GET", null, adminToken)).status, 403);
+        const password = "synthetic-reauthorization";
+        process.env.FINIK_SUPER_ADMIN_USERNAME = process.env.ADMIN_USERNAME;
+        process.env.FINIK_SUPER_ADMIN_PASSWORD_HASH = await require("bcryptjs").hash(password, 10);
+        const credentials = {
+          FINIK_ACCOUNT_ID: "beta-test-account", FINIK_API_KEY: "synthetic-api-key",
+          FINIK_API_URL: "https://beta.api.acquiring.averspay.kg", FINIK_CREATE_API_MODE: "web_sdk",
+          FINIK_PLATFORM_MANAGED_MERCHANTS: "false", FINIK_WEBHOOK_SIGNATURE_HEADER: "signature",
+          FINIK_PRIVATE_PEM: keypair.privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
+        };
+        assert.equal((await callFinik("/admin/integrations/credentials", "PUT", { credentials }, adminToken)).status, 403);
+        assert.equal((await callFinik("/admin/integrations/credentials", "PUT", { credentials, password }, adminToken)).status, 204);
+        const response = await callFinik("/admin/integrations", "GET", null, adminToken);
+        assert.equal(response.status, 200);
+        const meta = await response.text();
+        assert.equal(JSON.parse(meta).enabled, false);
+        assert.equal((await (await callFinik("/options")).json()).finik, false);
+        assert.equal(meta.includes(credentials.FINIK_API_KEY), false);
+        assert.equal(meta.includes("PRIVATE KEY"), false);
+        const checkoutOrder = await orderFor(new Date(Date.now() + 60_000));
+        assert.equal((await callFinik("/orders/" + checkoutOrder._id + "/finik", "POST")).status, 401);
+        await mongoose.connection.collection("finik_settings").updateOne({ _id: "beta" }, { $set: { enabled: true } });
+        await Order.updateOne({ _id: checkoutOrder._id }, { $set: { "payment.finikAccountId": credentials.FINIK_ACCOUNT_ID } });
+        const owner = signToken({ role: "customer" }, checkoutOrder._id);
+        const finikPath = "/orders/" + checkoutOrder._id + "/finik";
+        const responses = await Promise.all([callFinik(finikPath, "POST", null, owner), callFinik(finikPath, "POST", null, owner)]);
+        assert.ok(responses.some(result => result.status === 200));
+        assert.ok(responses.every(result => [200, 409].includes(result.status)));
+        assert.equal((await (await callFinik(finikPath, "POST", null, owner)).json()).url, "https://beta.qr.finik.kg/#synthetic");
+        assert.equal((await (await callFinik("/orders/" + checkoutOrder._id, "GET", null, owner)).json()).url, "https://beta.qr.finik.kg/#synthetic");
+        assert.equal(creates, 1);
+        assert.equal((await Order.findById(checkoutOrder._id)).status, "awaiting_payment");
+        await Order.updateOne({ _id: checkoutOrder._id }, { $set: { "payment.expiresAt": new Date(+now - 1000) } });
+        assert.equal((await callFinik(finikPath, "POST", null, owner)).status, 409);
+        assert.equal((await Order.findById(checkoutOrder._id)).payment.id, checkoutOrder.payment.id);
+
+        orderClock = Date.parse(day + "T12:00:00+06:00");
+        const beforeSocket = socketEvents.length;
+        const channelOrders = await Promise.all([
+          call("/orders", "POST", { ...checkout, tableNumber: 1, paymentProvider: "finik" }, null, crypto.randomUUID()),
+          call("/pickup", "POST", { ...checkout, paymentProvider: "finik" }, null, crypto.randomUUID()),
+          call("/delivery/orders", "POST", { ...deliveryInput, paymentProvider: "finik" }, null, crypto.randomUUID()),
+        ]);
+        assert.deepEqual(channelOrders.map(result => result.status), [201, 201, 201]);
+        const receipts = await Promise.all(channelOrders.map(result => result.json()));
+        const channelIds = receipts.map(result => result.order._id);
+        assert.deepEqual(receipts.map(result => result.order.status), ["awaiting_payment", "awaiting_payment", "awaiting_payment"]);
+        const channelDrafts = await Promise.all(channelIds.map(id => Order.findById(id)));
+        assert.deepEqual(channelDrafts.map(order => order.payment.amount), [9000, 9000, 19000]);
+        assert.equal(socketEvents.length, beforeSocket);
+        assert.equal(await telegram.countDocuments({ entityId: { $in: channelIds } }), 0);
+        assert.equal(await Order.countDocuments({ ...fulfillmentFilter, _id: { $in: channelIds } }), 0);
+        const adminOrders = await (await call("/orders", "GET", null, stagingAdmin)).json();
+        assert.ok(adminOrders.every(order => !channelIds.includes(order._id)));
+        for (const [index, order] of channelDrafts.entries()) {
+          assert.equal(await callback(order, "finik-channel-" + index, order.payment.amount / 100), "confirmed");
+        }
+        assert.equal(await Order.countDocuments({ ...fulfillmentFilter, _id: { $in: channelIds } }), 3);
+        assert.equal(await telegram.countDocuments({ entityId: { $in: channelIds }, kind: "order.new" }), 3);
+        assert.equal((await Order.findById(channelIds[2])).deliveryState, "unassigned");
+      } finally {
+        stop?.();
+        if (finikServer) { finikServer.closeAllConnections(); await new Promise(resolve => finikServer.close(resolve)); }
+        for (const [key, value] of Object.entries(saved)) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+      }
+    });
   } finally {
     if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
     await mongoose.disconnect();

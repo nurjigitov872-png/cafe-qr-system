@@ -12,7 +12,7 @@ import { manualPaymentsEnabled } from "../config/payments";
 import { paymentRequest } from "../services/payments";
 
 const statuses = ["pending", "review", "paid", "failed", "expired", "cancelled", "refunded"];
-const methods = ["mbank", "bank_qr", "cash", "o_dengi"];
+const methods = ["mbank", "bank_qr", "cash", "o_dengi", "finik"];
 const channels = ["qr", "pickup", "delivery"];
 const fields = ["orderNumber", "paymentId", "method", "channel", "amount", "status", "date", "actions"];
 

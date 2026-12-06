@@ -53,6 +53,17 @@ async function publish(kind, entity) {
   }
 }
 
+async function enqueueConfirmedOrder(order, session) {
+  const event = message("order.new", order);
+  if (!event) throw new Error("Finik order notification unavailable");
+  const now = new Date();
+  await collection().updateOne({ _id: event.key }, { $setOnInsert: {
+    kind: event.kind, entityId: event.entityId, text: event.text, demo: event.demo,
+    channel: event.channel, orderStatus: event.orderStatus, formatVersion,
+    state: "queued", attempts: 0, createdAt: now, updatedAt: now, nextAttemptAt: now,
+  } }, { upsert: true, session });
+}
+
 async function processQueue() {
   const config = smartTelegramConfig(process.env);
   if (!enabled() || !config) return;
@@ -155,4 +166,4 @@ async function list(page, issuesOnly, { kind, state, from, to, search, preview }
   return { notifications, totals, next: rows.length > 50 };
 }
 
-module.exports = { enabled, message, publish, processQueue, start, list };
+module.exports = { enabled, message, publish, enqueueConfirmedOrder, processQueue, start, list };

@@ -74,9 +74,9 @@ export default function MenuPage({ pickup = false, delivery = false, browse = fa
   const cartOpen = telegramCart?.cartOpen ?? localCartOpen;
   const menuPath = browse ? location.pathname : delivery ? "/delivery" : pickup ? "/pickup" : "/table/" + tableId;
   const preview = !browse && !remoteOrder && isMenu15Preview(location.search, import.meta.env.DEV, window.location.hostname);
-  const paymentOptionsLoader = useCallback(manualPaymentsEnabled ? () => paymentRequest("/options") : async () => null, []);
-  const { data: paymentOptions, load: reloadPaymentOptions } = useDeliveryData(paymentOptionsLoader, manualPaymentsEnabled && !preview && !browse);
-  const mbankProvider = paymentOptions?.mbankProvider ?? "mbank";
+  const paymentOptionsLoader = useCallback(paymentsEnabled ? () => paymentRequest("/options") : async () => null, []);
+  const { data: paymentOptions, load: reloadPaymentOptions } = useDeliveryData(paymentOptionsLoader, paymentsEnabled && !preview && !browse);
+  const mbankProvider = manualPaymentsEnabled ? paymentOptions?.mbankProvider ?? "mbank" : "mbank";
   useEffect(() => {
     if (["mbank", "mbank_manual"].includes(paymentMethod) && paymentMethod !== mbankProvider) setPaymentMethod("cash");
   }, [mbankProvider, paymentMethod]);
@@ -266,6 +266,9 @@ export default function MenuPage({ pickup = false, delivery = false, browse = fa
       if (manualPaymentsEnabled && error.code === "payment_mode_changed") {
         await reloadPaymentOptions();
         setOrderError(paymentLabel(language, "payment_mode_changed"));
+      } else if (error.code === "finik_unavailable") {
+        await reloadPaymentOptions();
+        setOrderError(paymentLabel(language, "error"));
       } else if (error.code === "restaurant_closed") setOrderError(kitchenLabel(language, "closed"));
       else if (delivery) setOrderError(error.code === "outside_zone" ? deliveryLabel(language, "outside") : deliveryLabel(language, "error"));
       else if (pickup) {
@@ -299,7 +302,7 @@ export default function MenuPage({ pickup = false, delivery = false, browse = fa
       } : item))} onDecrease={id => setCartItems(items => items.map(item => item._id === id ? {
         ...item,
         qty: item.qty - 1
-      } : item).filter(item => item.qty > 0))} onRemove={id => setCartItems(items => items.filter(item => item._id !== id))} totalAmount={totalAmount + (deliveryQuote?.deliveryFee ?? 0)} totalPending={delivery && !deliveryQuote} onSubmit={submit} loading={loading} orderType={orderType} setOrderType={setOrderType} paymentMethod={paymentMethod} setPaymentMethod={setPaymentMethod} onClose={closeCart} open={cartOpen} isPreview={preview} mbankProvider={mbankProvider} readOnly={false} error={t(orderError)} />}</main><footer className="cafe-footer">{t("café. · Жакшы даам менен жагымдуу күн.")}</footer>{!browse && <div className="cafe-mobile-cart"><div><small>{count ? t("{count} товар", {
+      } : item).filter(item => item.qty > 0))} onRemove={id => setCartItems(items => items.filter(item => item._id !== id))} totalAmount={totalAmount + (deliveryQuote?.deliveryFee ?? 0)} totalPending={delivery && !deliveryQuote} onSubmit={submit} loading={loading} orderType={orderType} setOrderType={setOrderType} paymentMethod={paymentMethod} setPaymentMethod={setPaymentMethod} onClose={closeCart} open={cartOpen} isPreview={preview} mbankProvider={mbankProvider} finikAvailable={paymentOptions?.finik === true} readOnly={false} error={t(orderError)} />}</main><footer className="cafe-footer">{t("café. · Жакшы даам менен жагымдуу күн.")}</footer>{!browse && <div className="cafe-mobile-cart"><div><small>{count ? t("{count} товар", {
             count
           }) : t("Сиздин себет")}</small><strong>{money(totalAmount)}</strong></div><button className="cafe-button cafe-button-primary" onClick={() => setCartOpen(true)} aria-expanded={cartOpen} aria-controls="customer-cart"><CafeIcon name="bag" />{t("Себетти ачуу")}{count > 0 && <span>{count}</span>}</button></div>}</div>;
 }
