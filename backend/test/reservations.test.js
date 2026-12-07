@@ -19,3 +19,15 @@ test("Bishkek booking windows include the preparation buffer and stay inside ope
   assert.equal(window.slots.at(-1).toISOString(), "2026-11-25T05:14:00.000Z");
   assert.equal(+window.holdUntil - now, 15 * 60_000);
 });
+
+test("group recommendation minimizes excess seats across connected tables and respects layout links", () => {
+  const { recommendGroup, tableLinks } = require("../src/utils/reservationGroups");
+  const tables = [
+    { number: 1, capacity: 5 }, { number: 2, capacity: 4 }, { number: 3, capacity: 6 },
+  ].map(table => ({ ...table, active: true, zone: "family", position: { row: 1, column: table.number } }));
+  assert.deepEqual(recommendGroup(tables, tableLinks(tables), 9), { tableNumbers: [1, 2], capacity: 9, zone: "family" });
+  assert.deepEqual(recommendGroup(tables, tableLinks(tables, ["1:2"]), 9), {
+    tableNumbers: [2, 3], capacity: 10, zone: "family",
+  });
+  assert.equal(recommendGroup(tables, tableLinks(tables, ["1:2", "2:3"]), 9), undefined);
+});

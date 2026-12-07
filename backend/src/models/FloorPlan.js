@@ -9,6 +9,8 @@ const position = new mongoose.Schema({
 module.exports = mongoose.model("FloorPlan", new mongoose.Schema({
   key: { type: String, required: true, unique: true },
   positions: [position],
+  blockedPairs: { type: [String], default: undefined },
+  bookingRevision: { type: Number, select: false },
   zones: [{ _id: false, id: String, name: String }],
   revision: { type: Number, default: 0 },
   settings: {

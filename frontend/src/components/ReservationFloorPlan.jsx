@@ -2,10 +2,11 @@ import { useRef, useState } from "react";
 
 const cell = 104;
 const inset = 15;
-const stateOf = (table, selected) => selected === table.number && table.available !== false
+const stateOf = (table, selected) => selected.includes(table.number) && table.available !== false
   ? "selected" : table.state || (table.active === false ? "closed" : table.available === false ? "booked" : "free");
 
-export default function ReservationFloorPlan({ tables, selected, onSelect, onMove, label, seats, t = key => key, admin = false }) {
+export default function ReservationFloorPlan({ tables, selected, links = [], onSelect, onMove, label, seats, t = key => key, admin = false }) {
+  const selectedNumbers = Array.isArray(selected) ? selected : [selected];
   const svg = useRef(null);
   const pointer = useRef(null);
   const [preview, setPreview] = useState(null);
@@ -52,17 +53,26 @@ export default function ReservationFloorPlan({ tables, selected, onSelect, onMov
         x={inset + index % columns * cell + 4} y={inset + Math.floor(index / columns) * cell + 4}
         width={cell - 8} height={cell - 8} rx="12" className="reservation-map-cell" />)}
       <path d={`M ${width / 2 - 23} ${height - 9} h 46`} className="reservation-map-entry" />
+      {links.map(([first, second]) => {
+        if (!selectedNumbers.includes(first) || !selectedNumbers.includes(second)) return null;
+        const a = tables.find(table => table.number === first)?.position;
+        const b = tables.find(table => table.number === second)?.position;
+        if (!a || !b) return null;
+        const center = index => inset + (index - 0.5) * cell;
+        return <line key={first + ":" + second} x1={center(a.column)} y1={center(a.row)}
+          x2={center(b.column)} y2={center(b.row)} className="reservation-group-link" />;
+      })}
       {tables.map((table, index) => {
         const position = preview?.number === table.number ? preview : table.position || {
           row: Math.floor(index / columns) + 1, column: index % columns + 1,
         };
-        const state = stateOf(table, selected);
+        const state = stateOf(table, selectedNumbers);
         const disabled = !onSelect || (!admin && table.available === false);
         const selectable = !disabled || Boolean(onMove);
         return <g key={table.number} transform={`translate(${inset + (position.column - 1) * cell},${inset + (position.row - 1) * cell})`}
           className={`reservation-map-table is-${state}`} role={selectable ? "button" : "img"}
           tabIndex={selectable ? 0 : undefined} aria-disabled={disabled && !onMove || undefined}
-          aria-pressed={selectable ? selected === table.number : undefined}
+          aria-pressed={selectable ? selectedNumbers.includes(table.number) : undefined}
           aria-label={`№${table.number}, ${seats}: ${table.capacity}, ${t(state)}`}
           onClick={!onMove && !disabled ? () => onSelect(table.number) : undefined}
           onPointerDown={onMove ? event => {

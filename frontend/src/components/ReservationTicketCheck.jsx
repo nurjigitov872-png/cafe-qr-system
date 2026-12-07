@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { bookingTime, reservationRequest } from "../services/reservations";
+import { numbersFor, tableList } from "../utils/reservationSelection.mjs";
 import { reservationErrorKey } from "../i18n/reservations";
 
 export default function ReservationTicketCheck({ busy, t, language, onUpdate }) {
@@ -96,7 +97,7 @@ export default function ReservationTicketCheck({ busy, t, language, onUpdate }) 
     {phase && <p role="status">{t(phase)}</p>}
     {notice && <p role="status">{t(notice)}</p>}
     {error && <p role="alert">{t(error)}</p>}
-    {result && <p role="status">№{result.tableNumber} · {t(result.status)} · {result.guestCount} {t("guests")}</p>}
+    {result && <p role="status">{tableList(numbersFor(result))} · {t(result.status)} · {result.guestCount} {t("guests")}</p>}
     {tooEarly && <p role="status">{t("check_in_too_early")} {t("checkInOpens")} · {bookingTime(opensAt, language)} (UTC+6)</p>}
     {closed && <p role="status">{t("check_in_closed")}</p>}
     {confirmed && <button type="button" className="pos-button pos-button--quiet"

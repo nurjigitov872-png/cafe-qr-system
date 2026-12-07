@@ -1,4 +1,12 @@
 const labels = {
+  groupBooking: ["Топтук брондоо","Групповая бронь","Group booking","Grup rezervasyonu"],
+  capacity: ["Жалпы орун","Общая вместимость","Total seats","Toplam kapasite"],
+  connectTables: ["Бир зонадагы жанаша столдорду тандаңыз.","Выберите соединяемые столы в одной зоне.","Choose connected tables in one zone.","Aynı bölgede birleştirilebilen masaları seçin."],
+  noGroup: ["Бул убакытта жетиштүү бош орун жок. Башка убакытты тандаңыз же күтүү тизмесине кириңиз.","На это время мест недостаточно. Выберите другое время или запишитесь в лист ожидания.","There are too few seats at this time. Choose another time or join the waitlist.","Bu saatte yeterli yer yok. Başka bir saat seçin veya bekleme listesine katılın."],
+  otherTimes: ["Башка убакыттар","Другое время","Other times","Diğer saatler"],
+  mapGroup: ["Картадан көрсөтүү","Показать на схеме","Show on floor plan","Planda göster"],
+  moveGroup: ["Столдорду которуу","Пересадить гостей","Move reservation","Rezervasyon masasını değiştir"],
+  joinTables: ["Бириктириле турган столдор","Соединяемые столы","Joinable tables","Birleştirilebilen masalar"],
   check_in_too_early: ["Азыр келүүнү белгилөөгө эрте. Каттоо брондоо убактысына 30 мүнөт калганда ачылат.", "Отметить приход пока рано. Регистрация открывается за 30 минут до брони.", "Check-in opens 30 minutes before the reservation.", "Giriş rezervasyondan 30 dakika önce açılır."],
   check_in_closed: ["Бул брондоо үчүн келүүнү каттоо жабык.", "Регистрация для этой брони закрыта.", "Check-in is closed for this reservation.", "Bu rezervasyon için giriş kapalı."],
   checkInOpens: ["Келүүнү каттоо ачылат", "Регистрация откроется", "Check-in opens at", "Girişin açılacağı saat"],

@@ -6,6 +6,7 @@ import { reservationErrorKey, reservationLabel } from "../i18n/reservations";
 import useCustomerPreferences from "../i18n/useCustomerPreferences";
 import { bookingDay, bookingTime, reservationRequest } from "../services/reservations";
 import useAdminAuth from "./useAdminAuth";
+import { numbersFor, selectionFor, tableList, toggleTable } from "../utils/reservationSelection.mjs";
 import "./reservations.css";
 
 const dayMs = 86400_000;
@@ -25,6 +26,8 @@ export default function AdminReservations() {
   const [calendar, setCalendar] = useState(null);
   const [table, setTable] = useState(null);
   const [editing, setEditing] = useState(false);
+  const [highlighted, setHighlighted] = useState(null);
+  const [movement, setMovement] = useState(null);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -77,7 +80,7 @@ export default function AdminReservations() {
   const days = new Map();
   const rows = calendar?.reservations ?? [];
   for (const reservation of rows) {
-    if (table !== null && reservation.tableNumber !== table) continue;
+    if (table !== null && !numbersFor(reservation).includes(table)) continue;
     const key = bookingDay(new Date(reservation.startsAt));
     if (!days.has(key)) days.set(key, []);
     days.get(key).push(reservation);
@@ -89,7 +92,7 @@ export default function AdminReservations() {
   const weekday = new Intl.DateTimeFormat(language, { weekday: "short", timeZone: "Asia/Bishkek" });
   const leading = cells.length ? (new Date(start + 6 * 3600_000).getUTCDay() + 6) % 7 : 0;
   const visible = [...days].filter(([date]) => !focusDay || date === focusDay);
-  const resetCalendar = () => { setCalendar(null); setError(""); setFocusDay(""); };
+  const resetCalendar = () => { setCalendar(null); setError(""); setFocusDay(""); setMovement(null); setHighlighted(null); };
 
   return <AdminLayout title={t("calendar")} actions={<button className="pos-button pos-button--quiet" onClick={() => {
     setError(""); refresh();
@@ -128,7 +131,9 @@ export default function AdminReservations() {
             <button className="pos-button pos-button--quiet" aria-pressed={editing} onClick={() => setEditing(value => !value)}>{t("editLayout")}</button>
             {table !== null && <button className="pos-button pos-button--quiet" onClick={() => setTable(null)}>{t("addTable")}</button>}
           </div>
-          <ReservationLayoutEditor layout={calendar} selected={table} onSelect={number => setTable(value => value === number ? null : number)}
+          <ReservationLayoutEditor layout={calendar} selected={table}
+            highlighted={movement?.numbers ?? (rows.find(row => row.id === highlighted)?.tableNumbers || [])}
+            onSelect={number => { setHighlighted(null); setTable(value => value === number ? null : number); }}
             editing={editing} busy={busy} onSave={layoutUpdate} t={t} />
         </section>
         <section className="pos-panel">
@@ -137,14 +142,24 @@ export default function AdminReservations() {
           {visible.map(([date, reservations]) => <div className="reservation-timeline" key={date}>
             {range !== "day" && <h3>{date}</h3>}
             {reservations.map(reservation => <article className="reservation-timeline-row" key={reservation.id}>
-              <div><strong>{bookingTime(reservation.startsAt, language)}–{bookingTime(reservation.endsAt, language)} · №{reservation.tableNumber}</strong>
+              <div><strong>{bookingTime(reservation.startsAt, language)}–{bookingTime(reservation.endsAt, language)} · {tableList(numbersFor(reservation))}</strong>
                 <small>{reservation.guestCount} {t("guests")} · {t(reservation.status)}</small>
+                {numbersFor(reservation).length > 1 && <small>{t("groupBooking")} · {t("capacity")}: {reservation.capacity}</small>}
                 {reservation.status === "pending" && <small>{t("expires")} · {bookingTime(reservation.holdUntil, language)}</small>}
                 {reservation.contact && <small>{reservation.contact.name} · {reservation.contact.phone}</small>}
                 {(reservation.occasion || reservation.contact?.note) && <small>{[reservation.occasion && t(reservation.occasion), reservation.contact?.note].filter(Boolean).join(" · ")}</small>}
                 {reservation.preorder?.length > 0 && <small>{reservation.preorder.map(item => `${item.qty} × ${item.name}`).join(", ")}</small>}
               </div>
               <div className="reservation-actions">
+                {numbersFor(reservation).length > 1 && <button type="button" className="pos-button pos-button--quiet"
+                  aria-pressed={highlighted === reservation.id} onClick={() => {
+                    setEditing(false); setTable(null); setHighlighted(value => value === reservation.id ? null : reservation.id);
+                  }}>{t("mapGroup")}</button>}
+                {["pending", "confirmed"].includes(reservation.status) && +new Date(reservation.startsAt) > Date.now() &&
+                  <button type="button" className="pos-button pos-button--quiet" disabled={busy} onClick={() => {
+                    setEditing(false);
+                    setMovement(value => value?.id === reservation.id ? null : { id: reservation.id, numbers: numbersFor(reservation) });
+                  }}>{t("moveGroup")}</button>}
                 {actions[reservation.status]?.filter(([status]) => {
                   if (status === "arrived") return (reservation.checkInOpensAt ? +new Date(reservation.checkInOpensAt) :
                     +new Date(reservation.startsAt) - 30 * 60_000) <= Date.now() && +new Date(reservation.endsAt) > Date.now();
@@ -154,6 +169,23 @@ export default function AdminReservations() {
                 }).map(([status, label]) => <button className="pos-button pos-button--quiet" disabled={busy} key={status}
                   onClick={() => update(reservation.id, status)}>{t(label)}</button>)}
               </div>
+              {movement?.id === reservation.id && <form className="reservation-move" onSubmit={async event => {
+                event.preventDefault();
+                const result = await mutate("/admin/" + reservation.id + "/tables", "PATCH", { tableNumbers: movement.numbers });
+                if (result) { setMovement(null); setTable(null); setHighlighted(result.id); setNotice("reservationSaved"); }
+              }}>
+                <fieldset disabled={busy} className="reservation-editor-fields">
+                  <legend>{t("moveGroup")}</legend>
+                  {calendar.tables.filter(item => item.active).map(item => <label key={item.number}>
+                    <input type="checkbox" checked={movement.numbers.includes(item.number)} onChange={() =>
+                      setMovement(value => ({ ...value, numbers: toggleTable(value.numbers, item.number) }))} />
+                    №{item.number} · {item.capacity}
+                  </label>)}
+                  <button className="pos-button pos-button--primary"
+                    disabled={!selectionFor(calendar.tables.filter(item => item.active), movement.numbers,
+                      calendar.links ?? [], reservation.guestCount).valid}>{t("moveGroup")}</button>
+                </fieldset>
+              </form>}
             </article>)}
           </div>)}
         </section>
@@ -162,7 +194,7 @@ export default function AdminReservations() {
           {calendar.waiting.length === 0 && <p>{t("empty")}</p>}
           {calendar.waiting.map(wait => <article className="reservation-timeline-row" key={wait.id}><div>
             <strong>{bookingDay(new Date(wait.startsAt))} · {bookingTime(wait.startsAt, language)} · {wait.guestCount} {t("guests")}</strong>
-            <small>{t(wait.status)}{wait.matchedTable && ` · №${wait.matchedTable}`}</small>
+            <small>{t(wait.status)}{wait.matchedTable && ` · ${tableList(wait.matchedTables?.length ? wait.matchedTables : [wait.matchedTable])}`}</small>
             {wait.contact && <small>{wait.contact.name} · {wait.contact.phone}</small>}
           </div></article>)}
         </section>

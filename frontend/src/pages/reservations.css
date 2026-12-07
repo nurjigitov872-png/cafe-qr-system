@@ -138,3 +138,13 @@
   .reservation-table-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .reservation-calendar-grid span { font-size: .65rem; }
 }
+
+.reservation-group-link { stroke: var(--reservation-free); stroke-width: 12px; stroke-linecap: round; opacity: .65; pointer-events: none; }
+.reservation-group-summary {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px;
+  border: 1px solid var(--reservation-border); border-inline-start: 3px solid #ad883f;
+  border-radius: 10px; padding: 10px 12px; margin-block: 8px;
+  color: var(--reservation-ink); background: var(--reservation-seat);
+}
+.reservation-group-summary span { overflow-wrap: anywhere; }
+.reservation-move { width: 100%; }

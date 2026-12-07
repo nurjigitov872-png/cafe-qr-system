@@ -9,6 +9,7 @@ const { Job } = require("../models/CustomerTelegram");
 const { BookingError, checkInLeadMs, checkInOpensAt } = require("./bookingTime");
 const { enqueueReservationEvent, removeQueuedReservationReminder } = require("./smartTelegram");
 const { publicTable } = require("./reservationDetails");
+const { idsFor, numbersFor, tableLinks, validGroup, recommendGroup } = require("./reservationGroups");
 
 const planKey = "restaurant";
 const defaultTables = [2,2,2,4,4,4,4,4,4,6,6,8];
@@ -57,6 +58,9 @@ const customerMessages = {
   confirmed: "Брондоо ырасталды",
   cancelled: "Брондоо жокко чыгарылды",
   reminder: "Брондоо убактысы жакындап калды",
+  arrived: "Коноктор келди",
+  completed: "Брондоо аяктады",
+  no_show: "Коноктор келген жок",
   wait_available: "Күтүү тизмесинде стол бошоду",
 };
 
@@ -71,7 +75,9 @@ async function notifyReservation(kind, record, session, contact = record.contact
   }).format(record.startsAt);
   await Job.updateOne({ _id: `reservation:${record._id}:${kind}` }, { $setOnInsert: {
     reservationRecipient: encryptContact(undefined, undefined, undefined, chat),
-    text: customerMessages[kind] + " · " + when, due: now, expires: new Date(+now + 86400_000),
+    text: [customerMessages[kind], "#" + String(record._id).slice(-6).toUpperCase(), when,
+      "Стол: " + numbersFor(record).join(", "), "Коноктор: " + record.guestCount,
+      record.zone, record.capacity && "Орундар: " + record.capacity].filter(Boolean).join(" · "), due: now, expires: new Date(+now + 86400_000),
   } }, { upsert: true, session });
 }
 
@@ -136,44 +142,105 @@ async function maintainReservations() {
   return timer;
 }
 
-async function createReservation(table, guestCount, window, name, phone, details = {}) {
-  const { startsAt, endsAt, holdUntil, slots } = window;
-  const contact = encryptContact(name, phone, details.note, details.telegramId);
-  await expireReservations({ tableId: table._id });
-  try {
-    return await mongoose.connection.transaction(async session => {
-      const now = new Date();
-      if (holdUntil <= now) throw new BookingError(409, "conflict");
-      const tableLock = await DiningTable.findOneAndUpdate({
-        _id: table._id, active: true, capacity: { $gte: guestCount },
-      }, { $inc: { bookingRevision: 1 } }, { session });
-      if (!tableLock) throw new BookingError(409, "conflict");
-      const blockedUntil = new Date(+slots.at(-1) + 60_000);
-      const overlap = await Reservation.exists({
-        tableId: table._id, startsAt: { $lt: blockedUntil },
-        $and: [
-          { $or: [{ blockedUntil: { $gt: startsAt } }, { endsAt: { $gt: startsAt } }] },
-          { $or: [{ status: { $in: ["confirmed", "arrived"] } }, { status: "pending", holdUntil: { $gt: now } }] },
-        ],
-      }).session(session);
-      if (overlap) throw new BookingError(409, "conflict");
-      const [reservation] = await Reservation.create([{
-        tableId: table._id, tableNumber: table.number, guestCount, startsAt, endsAt, holdUntil,
-        blockedUntil, occasion: details.occasion, preorder: details.preorder,
-        telegramOwner: details.telegramId && reservationIdentity("telegram", details.telegramId),
-        ...(publicTable(tableLock).zone === "vip" && { deposit: { provider: "finik", status: "disabled" } }),
-        status: "pending", contact, contactExpiresAt: new Date(+endsAt + contactRetentionMs),
-      }], { session });
-      await TableSlot.insertMany(slots.map(slotStart => ({
-        tableId: table._id, slotStart, reservationId: reservation._id,
-      })), { session, ordered: true });
-      await notifyReservation("new", reservation, session);
-      return reservation;
-    });
-  } catch (error) {
+const tableFilter = ids => ({ $or: [{ tableId: { $in: ids } }, { tableIds: { $in: ids } }] });
+const activeFilter = now => ({ $or: [
+  { status: { $in: ["confirmed", "arrived"] } },
+  { status: "pending", holdUntil: { $gt: now } },
+] });
+const intervalFilter = (start, end) => ({
+  startsAt: { $lt: end }, $or: [{ blockedUntil: { $gt: start } }, { endsAt: { $gt: start } }],
+});
+
+async function lockTables(ids, guestCount, session) {
+  const ordered = [...ids].sort((a, b) => String(a).localeCompare(String(b)));
+  // Group selection and layout updates take the same write lock.
+  const plan = ids.length > 1 && await FloorPlan.findOneAndUpdate({ key: planKey },
+    { $inc: { bookingRevision: 1 } }, { session });
+  const tables = [];
+  for (const id of ordered) {
+    const table = await DiningTable.findOneAndUpdate({ _id: id, active: true },
+      { $inc: { bookingRevision: 1 } }, { session });
+    if (!table) throw new BookingError(409, "conflict");
+    tables.push(table);
+  }
+  tables.sort((a, b) => a.number - b.number);
+  const layout = tables.map(table => publicTable(table, plan?.positions));
+  if (!validGroup(layout, tableLinks(layout, plan?.blockedPairs), guestCount)) throw new BookingError(409, "conflict");
+  return {
+    tableId: tables[0]._id, tableNumber: tables[0].number,
+    tableIds: tables.map(table => table._id), tableNumbers: layout.map(table => table.number),
+    zone: layout[0].zone, capacity: layout.reduce((sum, table) => sum + table.capacity, 0),
+  };
+}
+
+async function rejectOverlap(ids, startsAt, blockedUntil, now, session, except) {
+  if (await Reservation.exists({
+    ...(except && { _id: { $ne: except } }),
+    $and: [tableFilter(ids), intervalFilter(startsAt, blockedUntil), activeFilter(now)],
+  }).session(session)) throw new BookingError(409, "conflict");
+}
+
+const slotRows = (ids, slots, reservationId) =>
+  ids.flatMap(tableId => slots.map(slotStart => ({ tableId, slotStart, reservationId })));
+
+async function bookingTransaction(action) {
+  try { return await mongoose.connection.transaction(action); }
+  catch (error) {
     if (error.code === 11000) throw new BookingError(409, "conflict");
     throw error;
   }
+}
+
+async function createReservation(table, guestCount, window, name, phone, details = {}) {
+  const { startsAt, endsAt, holdUntil, slots } = window;
+  const ids = [table].flat().map(row => row._id);
+  const contact = encryptContact(name, phone, details.note, details.telegramId);
+  await expireReservations(tableFilter(ids));
+  return bookingTransaction(async session => {
+    const now = new Date();
+    if (holdUntil <= now) throw new BookingError(409, "conflict");
+    const selection = await lockTables(ids, guestCount, session);
+    const blockedUntil = new Date(+slots.at(-1) + 60_000);
+    await rejectOverlap(ids, startsAt, blockedUntil, now, session);
+    const [reservation] = await Reservation.create([{
+      ...selection, guestCount, startsAt, endsAt, holdUntil, blockedUntil,
+      occasion: details.occasion, preorder: details.preorder,
+      telegramOwner: details.telegramId && reservationIdentity("telegram", details.telegramId),
+      ...(selection.zone === "vip" && { deposit: { provider: "finik", status: "disabled" } }),
+      status: "pending", contact, contactExpiresAt: new Date(+endsAt + contactRetentionMs),
+    }], { session });
+    await TableSlot.insertMany(slotRows(ids, slots, reservation._id), { session, ordered: true });
+    await notifyReservation("new", reservation, session);
+    return reservation;
+  });
+}
+
+async function moveReservation(id, numbers) {
+  const candidates = await DiningTable.find({ number: { $in: numbers }, active: true }).lean();
+  if (candidates.length !== numbers.length) throw new BookingError(409, "conflict");
+  const ids = candidates.map(table => table._id);
+  await expireReservations(tableFilter(ids));
+  return bookingTransaction(async session => {
+    const now = new Date();
+    const reservation = await Reservation.findOne({
+      _id: id, startsAt: { $gt: now },
+      $or: [{ status: "confirmed" }, { status: "pending", holdUntil: { $gt: now } }],
+    }).session(session);
+    if (!reservation) throw new BookingError(409, "conflict");
+    const oldIds = idsFor(reservation);
+    const selection = await lockTables(ids, reservation.guestCount, session);
+    const blockedUntil = reservation.blockedUntil || reservation.endsAt;
+    await rejectOverlap(ids, reservation.startsAt, blockedUntil, now, session, reservation._id);
+    const added = ids.filter(next => !oldIds.some(old => old.equals(next)));
+    const removed = oldIds.filter(old => !ids.some(next => old.equals(next)));
+    const slots = [];
+    for (let minute = +reservation.startsAt; minute < +blockedUntil; minute += 60_000) slots.push(new Date(minute));
+    if (added.length) await TableSlot.insertMany(slotRows(added, slots, reservation._id), { session, ordered: true });
+    if (removed.length) await TableSlot.deleteMany({ reservationId: id, tableId: { $in: removed } }, { session });
+    reservation.set(selection);
+    await reservation.save({ session });
+    return reservation;
+  });
 }
 
 async function changeReservation(id, status) {
@@ -233,20 +300,24 @@ async function maintainReservationQueue(now) {
   const rows = await ReservationWait.find({ status: "waiting", startsAt: { $gt: now } })
     .sort({ startsAt: 1, createdAt: 1 }).limit(100).lean();
   if (!rows.length) return;
-  const tables = await DiningTable.find({ active: true }).sort({ capacity: 1, number: 1 }).lean();
+  const plan = await FloorPlan.findOne({ key: planKey }).lean();
+  const tables = (await DiningTable.find({ active: true }).sort({ number: 1 }).lean())
+    .map(table => ({ ...publicTable(table, plan.positions), id: String(table._id) }));
+  const links = tableLinks(tables, plan.blockedPairs);
   for (const row of rows) await mongoose.connection.transaction(async session => {
     const blocked = new Set((await TableSlot.distinct("tableId", {
       slotStart: { $gte: row.startsAt, $lt: row.blockedUntil },
     }).session(session)).map(String));
-    const table = tables.find(candidate => candidate.capacity >= row.guestCount && !blocked.has(String(candidate._id)));
-    if (!table) return;
+    const group = recommendGroup(tables.filter(table => !blocked.has(table.id)), links, row.guestCount);
+    if (!group) return;
     const available = await ReservationWait.findOneAndUpdate({ _id: row._id, status: "waiting", startsAt: { $gt: now } },
-      { $set: { status: "available", matchedTable: table.number } }, { new: true, session }).select("+contact");
+      { $set: { status: "available", matchedTable: group.tableNumbers[0], matchedTables: group.tableNumbers } }, { new: true, session }).select("+contact");
     if (available) await notifyReservation("wait_available",
-      { _id: available._id, tableNumber: table.number, startsAt: row.startsAt, guestCount: row.guestCount },
+      { _id: available._id, tableNumber: group.tableNumbers[0], ...group, startsAt: row.startsAt, guestCount: row.guestCount, status: "available" },
       session, available.contact);
   });
 }
 
 module.exports = { initializeReservations, maintainReservations, expireReservations, createReservation, changeReservation,
-  encryptContact, revealContact, reservationRecipient, reservationIdentity, maintainReservationQueue, planKey };
+  encryptContact, revealContact, reservationRecipient, reservationIdentity, maintainReservationQueue, planKey,
+  moveReservation, activeFilter, intervalFilter, tableFilter };

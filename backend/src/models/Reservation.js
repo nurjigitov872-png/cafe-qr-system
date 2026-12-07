@@ -3,6 +3,10 @@ const mongoose = require("mongoose");
 const schema = new mongoose.Schema({
   tableId: { type: mongoose.Schema.Types.ObjectId, ref: "DiningTable", required: true },
   tableNumber: { type: Number, required: true },
+  tableIds: { type: [mongoose.Schema.Types.ObjectId], default: undefined },
+  tableNumbers: { type: [Number], default: undefined },
+  zone: String,
+  capacity: Number,
   guestCount: { type: Number, required: true },
   startsAt: { type: Date, required: true },
   endsAt: { type: Date, required: true },
@@ -21,5 +25,6 @@ schema.index({ status: 1, holdUntil: 1 });
 schema.index({ startsAt: 1 });
 schema.index({ contactExpiresAt: 1 });
 schema.index({ tableId: 1, status: 1, startsAt: 1 });
+schema.index({ tableIds: 1, status: 1, startsAt: 1 }, { sparse: true });
 
 module.exports = mongoose.model("Reservation", schema);

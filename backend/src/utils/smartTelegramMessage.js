@@ -104,7 +104,8 @@ function message(kind, entity) {
   const identity = [
     bold((orderEvent ? "Заказ №" : "#") + id.slice(-8).toUpperCase()),
     kind === "order.new" && escapeHtml(channelNames[channel]),
-    table && field("Стол", table),
+    table && field("Стол", kind.startsWith("reservation.") && entity.tableNumbers?.length
+      ? entity.tableNumbers.join(", ") : table),
     ...(order?.identity ?? []),
   ].filter(Boolean).join("\n");
   const totals = order ? section("🧾 Суммалар", order.totals) : "";
@@ -112,6 +113,8 @@ function message(kind, entity) {
   const progress = order?.orderStatus ? section(kind.startsWith("courier.") ? "🛵 Жеткирүү" : "📋 Заказ", [order.orderStatus]) : "";
   const booking = kind.startsWith("reservation.") ? section("📋 Брондоо", [
     reservationTime && field("Брондоо убактысы", reservationTime),
+    entity.zone && field("Зона", entity.zone),
+    Number.isSafeInteger(entity.capacity) && field("Жалпы орун", entity.capacity),
     Number.isSafeInteger(entity.guestCount) && entity.guestCount > 0 && field("Коноктор", entity.guestCount),
   ]) : "";
   const head = bold("[STAGING] SMART CAFÉ") + "\n" + bold(title) + separator + identity;

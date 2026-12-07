@@ -180,7 +180,7 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
         const reminderTime = new Date(+slot.startsAt - 30 * 60_000);
         await service.maintainReservationQueue(reminderTime);
         await service.maintainReservationQueue(reminderTime);
-        assert.equal((await Wait.findById(queued.wait.id)).matchedTable, 13);
+        assert.deepEqual((await Wait.findById(queued.wait.id)).matchedTables, [13]);
         assert.equal(await telegramAdmin.countDocuments({ entityId: String(queued.wait.id), kind: "reservation.wait_available" }), 1);
         const jobs = await Job.find({ _id: { $in: ["new", "confirmed", "reminder"].map(kind => `reservation:${telegram._id}:${kind}`) } }).lean();
         assert.equal(jobs.length, 3);
@@ -235,6 +235,94 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
         const vipRecord = await Reservation.findById(vip.reservation.id).lean();
         assert.deepEqual(vipRecord.deposit, { provider: "finik", status: "disabled" });
         assert.equal((await request("/" + vip.reservation.id + "/cancel", "PATCH", null, vip.token)).status, 200);
+
+        // A configurable zone with five adjoining six-seat tables can host up to thirty guests.
+        for (let number = 21; number <= 25; number++) {
+          assert.equal((await edit({ action: "table", revision: number - 18, number, capacity: 6,
+            zone: "terrace", row: 6, column: number - 20, active: true })).status, 200);
+        }
+        const groupAvailability = async (guests, time = "10:00") => {
+          const response = await request("/availability?" + new URLSearchParams({ day, time, guests }));
+          assert.equal(response.status, 200);
+          return response.json();
+        };
+        const createGroup = async (count, tables, time = "10:00") => {
+          const { tableNumber, ...fields } = body;
+          return request("/", "POST", { ...fields, time, guestCount: count, tableNumbers: tables });
+        };
+        for (const guests of [1, 4, 8, 10, 15, 20, 30]) {
+          const { recommendation } = await groupAvailability(guests);
+          assert.ok(recommendation.capacity >= guests);
+          const response = await createGroup(guests, recommendation.tableNumbers);
+          assert.equal(response.status, 201);
+          const { reservation, token } = await response.json();
+          testEventIds.push(reservation.id);
+          assert.deepEqual(reservation.tableNumbers, recommendation.tableNumbers);
+          assert.equal(await TableSlot.countDocuments({ reservationId: reservation.id }), 135 * reservation.tableNumbers.length);
+          assert.equal((await request("/" + reservation.id + "/cancel", "PATCH", null, token)).status, 200);
+          assert.equal(await TableSlot.countDocuments({ reservationId: reservation.id }), 0);
+        }
+        assert.equal((await createGroup(31, [21, 22, 23, 24, 25])).status, 400);
+        assert.equal((await createGroup(10, [21, 23])).status, 409);
+        assert.equal((await edit({ action: "link", revision: 8, number: 21, other: 22, enabled: false })).status, 200);
+        assert.equal((await createGroup(10, [21, 22])).status, 409);
+        assert.equal((await edit({ action: "link", revision: 9, number: 21, other: 22, enabled: true })).status, 200);
+
+        const second = await DiningTable.findOne({ number: 22 }).lean();
+        const fixtureSlot = slotsFor(day, "10:00", calendar.settings).slots[0];
+        const orphan = await TableSlot.create({
+          tableId: second._id, slotStart: fixtureSlot, reservationId: new mongoose.Types.ObjectId(),
+        });
+        const reservationCount = await Reservation.countDocuments();
+        const slotCount = await TableSlot.countDocuments();
+        assert.equal((await createGroup(10, [21, 22])).status, 409);
+        assert.equal(await Reservation.countDocuments(), reservationCount);
+        assert.equal(await TableSlot.countDocuments(), slotCount);
+        await TableSlot.deleteOne({ _id: orphan._id });
+
+        const groupAttempts = await Promise.all([createGroup(10, [21, 22]), createGroup(10, [22, 23])]);
+        assert.deepEqual(groupAttempts.map(response => response.status).sort(), [201, 409]);
+        const group = (await groupAttempts.find(response => response.ok).json()).reservation;
+        testEventIds.push(group.id);
+        const emptyGroup = await groupAvailability(30);
+        assert.ok(!emptyGroup.recommendation);
+        assert.ok(emptyGroup.alternatives.length > 0);
+        const blocker = await (await createGroup(10, [24, 25])).json();
+        testEventIds.push(blocker.reservation.id);
+        const moveGroup = () => request("/admin/" + group.id + "/tables", "PATCH", { tableNumbers: [24, 25] }, adminStage);
+        assert.equal((await moveGroup()).status, 409);
+        assert.deepEqual((await Reservation.findById(group.id)).tableNumbers, group.tableNumbers);
+        assert.equal((await request("/" + blocker.reservation.id + "/cancel", "PATCH", null, blocker.token)).status, 200);
+        assert.deepEqual((await (await moveGroup()).json()).tableNumbers, [24, 25]);
+        assert.equal(await TableSlot.countDocuments({ reservationId: group.id }), 270);
+        assert.equal((await groupAvailability(2)).tables.find(item => item.number === 22).state, "free");
+        const groupChange = status => request("/admin/" + group.id, "PATCH", { status }, adminStage);
+        assert.equal((await groupChange("confirmed")).status, 200);
+        assert.deepEqual((await (await checkTicket(group.ticket)).json()).tableNumbers, [24, 25]);
+        assert.equal((await groupChange("arrived")).status, 409);
+        const groupStart = new Date(Date.now() + 30 * 60_000);
+        await Reservation.updateOne({ _id: group.id }, { $set: { startsAt: groupStart, endsAt: new Date(+groupStart + 60_000) } });
+        assert.deepEqual((await Promise.all([groupChange("arrived"), groupChange("arrived")])).map(r => r.status), [200, 200]);
+        const groupDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bishkek" }).format(groupStart);
+        assert.deepEqual((await read("day", groupDay)).tables.filter(item => [24, 25].includes(item.number)).map(item => item.state),
+          ["booked", "booked"]);
+        assert.deepEqual((await Promise.all([groupChange("completed"), groupChange("completed")])).map(r => r.status), [200, 200]);
+        assert.equal(await TableSlot.countDocuments({ reservationId: group.id }), 0);
+        assert.deepEqual((await read("day", groupDay)).tables.filter(item => [24, 25].includes(item.number)).map(item => item.state),
+          ["free", "free"]);
+        for (const kind of ["reservation.arrived", "reservation.completed"]) {
+          assert.equal(await telegramAdmin.countDocuments({ entityId: group.id, kind }), 1);
+          const event = await telegramAdmin.findOne({ entityId: group.id, kind });
+          assert.match(event.text, /24, 25/);
+          assert.match(event.text, /terrace/);
+        }
+
+        const expiring = await (await createGroup(10, [24, 25])).json();
+        testEventIds.push(expiring.reservation.id);
+        await Reservation.updateOne({ _id: expiring.reservation.id }, { $set: { holdUntil: new Date(0) } });
+        await service.expireReservations({ _id: expiring.reservation.id });
+        assert.equal((await Reservation.findById(expiring.reservation.id)).status, "expired");
+        assert.equal(await TableSlot.countDocuments({ reservationId: expiring.reservation.id }), 0);
       } finally {
         if (testProduct) await MenuProduct.deleteOne({ _id: testProduct._id });
         await telegramAdmin.deleteMany({ entityId: { $in: testEventIds }, kind: /^reservation\./ });

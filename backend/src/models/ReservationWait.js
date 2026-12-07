@@ -10,6 +10,7 @@ const schema = new mongoose.Schema({
   telegramOwner: { type: String, select: false, index: true },
   requestKey: { type: String, select: false, unique: true, sparse: true },
   matchedTable: Number,
+  matchedTables: { type: [Number], default: undefined },
 }, { timestamps: true, autoCreate: false, autoIndex: false });
 schema.index({ status: 1, startsAt: 1, createdAt: 1 });
 

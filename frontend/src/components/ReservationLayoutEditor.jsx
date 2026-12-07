@@ -10,11 +10,14 @@ function freePosition(tables) {
   return null;
 }
 
-export default function ReservationLayoutEditor({ layout, selected, onSelect, editing, onSave, busy, t }) {
-  const { tables, zones } = layout;
+export default function ReservationLayoutEditor({ layout, selected, highlighted, onSelect, editing, onSave, busy, t }) {
+  const { tables, zones, links = [] } = layout;
   const table = tables.find(item => item.number === selected);
   const available = freePosition(tables);
   const position = table?.position || available;
+  const adjacent = table?.active && table.position ? tables.filter(other => other.active &&
+    other.zone === table.zone && other.position &&
+    Math.abs(other.position.row - position.row) + Math.abs(other.position.column - position.column) === 1) : [];
   const nextNumber = Array.from({ length: 99 }, (_, index) => index + 1).find(number => !tables.some(item => item.number === number));
   function saveTable(event) {
     event.preventDefault();
@@ -24,7 +27,7 @@ export default function ReservationLayoutEditor({ layout, selected, onSelect, ed
       photo: fields.get("photo"), active: fields.get("active") === "on" });
   }
   return <>
-    <ReservationFloorPlan admin label={t("layout")} seats={t("seats")} selected={selected} onSelect={onSelect} t={t}
+    <ReservationFloorPlan admin label={t("layout")} seats={t("seats")} selected={highlighted?.length && !editing ? highlighted : selected} links={links} onSelect={onSelect} t={t}
       onMove={editing && !busy ? (number, cell) => onSave({ action: "move", number, ...cell }) : undefined} tables={tables} />
     {editing && <div className="reservation-admin-editor">
       <p>{t("dragHint")}</p>
@@ -49,6 +52,16 @@ export default function ReservationLayoutEditor({ layout, selected, onSelect, ed
           </div>
         </fieldset>
       </form>}
+      {adjacent.length > 0 && <fieldset className="reservation-editor-fields" disabled={busy}>
+        <legend>{t("joinTables")}</legend>
+        {adjacent.map(other => {
+          const enabled = links.some(pair => pair.includes(selected) && pair.includes(other.number));
+          return <label key={other.number} className="pos-field">
+            <input type="checkbox" checked={enabled} onChange={() => onSave({ action: "link",
+              number: selected, other: other.number, enabled: !enabled })} />№{other.number}
+          </label>;
+        })}
+      </fieldset>}
       <form onSubmit={async event => {
         event.preventDefault();
         const form = event.currentTarget;

@@ -8,6 +8,7 @@ import { reservationLabel } from "../i18n/reservations";
 import { fetchProducts } from "../services/api";
 import { telegramLaunch } from "../services/customerTelegram";
 import { bookingDay, bookingTime, reservationRequest } from "../services/reservations";
+import { numbersFor, selectionFor, tableList, toggleTable } from "../utils/reservationSelection.mjs";
 import "./reservations.css";
 
 const inactive = ["expired", "cancelled", "completed", "no_show"];
@@ -19,7 +20,7 @@ export default function ReservationPage() {
   const [day, setDay] = useState(bookingDay);
   const [guests, setGuests] = useState("2");
   const [time, setTime] = useState("");
-  const [table, setTable] = useState(null);
+  const [selectedNumbers, setSelectedNumbers] = useState([]);
   const [availability, setAvailability] = useState(null);
   const [receipt, setReceipt] = useState(() => {
     try { return JSON.parse(sessionStorage.getItem("cafe_reservation") || "null"); }
@@ -56,6 +57,7 @@ export default function ReservationPage() {
   useEffect(() => {
     if (!day || !guests || entry) return;
     const controller = new AbortController();
+    if (!Number.isInteger(Number(guests)) || Number(guests) < 1 || Number(guests) > 30) return;
     const params = new URLSearchParams({ day, guests, ...(time && { time }) });
     let pending = false;
     async function load() {
@@ -63,11 +65,14 @@ export default function ReservationPage() {
       pending = true;
       try {
         const data = await reservationRequest("/availability?" + params, { signal: controller.signal });
-        if (!controller.signal.aborted) setAvailability(data);
+        if (!controller.signal.aborted) {
+          setAvailability(data);
+          setError(previous => previous === "error" ? "" : previous);
+        }
       } catch (reason) {
         if (controller.signal.aborted) return;
         setError(reason.status === 400 ? "invalid" : "error");
-        if (time && reason.status === 400) { setTime(""); setTable(null); }
+        if (time && reason.status === 400) { setTime(""); setSelectedNumbers([]); }
       } finally { pending = false; }
     }
     void load();
@@ -151,51 +156,58 @@ export default function ReservationPage() {
   const submit = async event => {
     event.preventDefault();
     const joining = event.nativeEvent.submitter?.value === "wait";
-    if (lock.current || !time || (!joining && !availability?.tables?.some(item => item.number === table && item.available))) return;
+    if (lock.current || !time || (!joining && !selection.valid)) return;
     const fields = new FormData(event.currentTarget);
     lock.current = true;
     setSaving(true);
     setError("");
     try {
       setReceipt(await reservationRequest(joining ? "/waiting-list" : "", { method: "POST", telegram: telegramLaunch(), body: {
-        day, time, tableNumber: table, guestCount: Number(guests), name: fields.get("name"), phone: fields.get("phone"),
+        day, time, ...(!joining && { tableNumbers: selectedNumbers }), guestCount: Number(guests), name: fields.get("name"), phone: fields.get("phone"),
         ...(!joining && { occasion: fields.get("occasion"), note: fields.get("note"), preorder }),
       } }));
     } catch (reason) {
       setError(reason.status === 409 ? "conflict" : reason.status === 400 ? "invalid" : "error");
-      if (reason.status === 409) { setTable(null); setAvailability(null); setRevision(value => value + 1); }
+      if (reason.status === 409) { setSelectedNumbers([]); setAvailability(null); setRevision(value => value + 1); }
     } finally { setSaving(false); lock.current = false; }
   };
 
   function change(setter, value, resetTime = false) {
-    setter(value); setAvailability(null); setTable(null); setError("");
+    setter(value); setAvailability(null); setSelectedNumbers([]); setError("");
     if (resetTime) setTime("");
   }
 
   function startAgain() {
-    setReceipt(null); setTime(""); setTable(null); setAvailability(null); setError(""); setPreorder([]);
+    setReceipt(null); setTime(""); setSelectedNumbers([]); setAvailability(null); setError(""); setPreorder([]);
   }
 
   function takeOffer() {
     setDay(bookingDay(new Date(wait.startsAt)));
     setTime(bookingTime(wait.startsAt, "en-GB"));
     setGuests(String(wait.guestCount));
-    setTable(wait.matchedTable);
+    setSelectedNumbers(wait.matchedTables?.length ? wait.matchedTables : [wait.matchedTable]);
     setAvailability(null);
     setReceipt(null);
     setError("");
   }
 
   const tables = availability?.tables || [];
-  const selected = tables.find(item => item.number === table && item.available);
+  const links = availability?.links ?? [];
+  const selection = selectionFor(tables, selectedNumbers, links, Number(guests));
+  const recommendation = availability?.recommendation;
+  const toggle = number => setSelectedNumbers(value => toggleTable(value, number));
   const zoneName = id => zoneIds.includes(id) ? t(id) : availability?.zones?.find(zone => zone.id === id)?.name;
   return <CafeFrame><div className="reservation-premium">
     {error && <p role="alert" className="cafe-alert">{t(error)}</p>}
     {entry ? <section className="reservation-success reservation-panel">
       <p className="reservation-eyebrow">SMART CAFÉ</p>
       <h1>{reservation ? t("requestReceived") : t("waitingList")}</h1>
-      <p className="reservation-status" role="status">{t(entry.status)}{reservation && ` · №${reservation.tableNumber}`}</p>
+      <p className="reservation-status" role="status">{t(entry.status)}{reservation && ` · ${tableList(numbersFor(reservation))}`}</p>
       <p>{bookingDay(new Date(entry.startsAt))} · {bookingTime(entry.startsAt, language)}–{bookingTime(entry.endsAt, language)} · {entry.guestCount} {t("guests")}</p>
+      {reservation?.capacity && <p>
+        {numbersFor(reservation).length > 1 && <strong>{t("groupBooking")} · </strong>}
+        {t("capacity")} · {reservation.capacity} · {zoneName(reservation.zone) || reservation.zone}
+      </p>}
       {reservation?.status === "pending" && <p>{t("expires")} · {bookingTime(reservation.holdUntil, language)} (UTC+6)</p>}
       {reservation?.ticket && !inactive.includes(reservation.status) && <div className="reservation-ticket">
         <QRCode value={reservation.ticket} size={172} title={t("bookingTicket")} />
@@ -220,24 +232,46 @@ export default function ReservationPage() {
           <h2>{t("chooseTable")}</h2>
           <div className="reservation-time-fields">
             <label className="cafe-option">{t("day")}<input type="date" required min={bookingDay()} value={day} onChange={event => change(setDay, event.target.value, true)} /></label>
-            <label className="cafe-option">{t("guests")}<input type="number" required min="1" max="100" value={guests} onChange={event => change(setGuests, event.target.value, true)} /></label>
+            <label className="cafe-option">{t("guests")}<input type="number" required min="1" max="30" value={guests} onChange={event => change(setGuests, event.target.value, true)} /></label>
             <label className="cafe-option">{t("time")} (UTC+6)<select required value={time} onChange={event => change(setTime, event.target.value)}>
               <option value="">{availability?.times.length === 0 ? t("noTimes") : t("choose")}</option>
               {[...new Set([...(availability?.times ?? []), ...(time ? [time] : [])])].map(option => <option key={option}>{option}</option>)}
             </select></label>
           </div>
+          {!availability && !error && Number(guests) >= 1 && Number(guests) <= 30 && Number.isInteger(Number(guests)) &&
+            <p role="status">{t("loading")}</p>}
+          {time && availability?.tables && !recommendation && <p role="status">{t("noGroup")}</p>}
+          {availability?.alternatives?.length > 0 && <div className="reservation-actions" aria-label={t("otherTimes")}>
+            {availability.alternatives.map(option => <button type="button" key={option.time}
+              className="cafe-button cafe-button-outline" onClick={() => change(setTime, option.time)}>
+              {option.time} · {zoneName(option.zone) || option.zone}
+            </button>)}
+          </div>}
           {tables.length > 0 && <>
             <div className="reservation-legend">{["free", "booked", "selected", "closed"].map(state => <span className={"is-" + state} key={state}>{t(state)}</span>)}</div>
-            <ReservationFloorPlan tables={tables} label={t("layout")} seats={t("seats")} selected={table} onSelect={setTable} t={t} />
-            {availability.recommended && <button type="button" className="cafe-button cafe-button-outline reservation-recommended"
-              onClick={() => setTable(availability.recommended)}>{t("recommendation")} · №{availability.recommended}</button>}
+            <ReservationFloorPlan tables={tables} label={t("layout")} seats={t("seats")} selected={selectedNumbers} links={links} onSelect={toggle} t={t} />
+            {recommendation && <div className="reservation-actions reservation-recommended">
+              <button type="button" className="cafe-button cafe-button-outline"
+                onClick={() => setSelectedNumbers(recommendation.tableNumbers)}>
+                {t("recommendation")} · {tableList(recommendation.tableNumbers)}
+              </button>
+              {availability.zoneOptions?.map(option => <button type="button" key={option.zone}
+                className="cafe-button cafe-button-outline" onClick={() => setSelectedNumbers(option.tableNumbers)}>
+                {zoneName(option.zone) || option.zone} · {tableList(option.tableNumbers)}
+              </button>)}
+            </div>}
+            {selectedNumbers.length > 0 && <div className="reservation-group-summary" role="status">
+              <strong>{tableList(selectedNumbers)}</strong>
+              <span>{t("capacity")} · {selection.capacity} / {guests} {t("guests")} · {zoneName(selection.zone) || selection.zone}</span>
+              {!selection.connected && <span>{t("connectTables")}</span>}
+            </div>}
             <div className="reservation-table-list">{tables.map(item => <button type="button" key={item.number}
-              disabled={!item.available} aria-pressed={item.number === table && item.available} onClick={() => setTable(item.number)}>
+              disabled={!item.available} aria-pressed={selectedNumbers.includes(item.number) && item.available} onClick={() => toggle(item.number)}>
               <span className={`reservation-table-photo zone-${item.zone}`}>
                 {item.photo && <img loading="lazy" referrerPolicy="no-referrer" src={item.photo} alt="" onError={event => { event.currentTarget.hidden = true; }} />}
               </span>
               <span><strong>№{item.number}</strong> · {zoneName(item.zone) || t("tables")}</span>
-              <small>{item.capacity} {t("seats")} · {t(item.number === table && item.available ? "selected" : item.state)}</small>
+              <small>{item.capacity} {t("seats")} · {t(selectedNumbers.includes(item.number) && item.available ? "selected" : item.state)}</small>
             </button>)}</div>
           </>}
         </fieldset>
@@ -270,8 +304,8 @@ export default function ReservationPage() {
             </div>)}
           </details>
           <div className="reservation-actions">
-            <button className="cafe-button cafe-button-primary" disabled={!selected} value="book">{saving ? t("loading") : t("submit")}</button>
-            {time && availability?.tables && !availability.recommended &&
+            <button className="cafe-button cafe-button-primary" disabled={!selection.valid} value="book">{saving ? t("loading") : t("submit")}</button>
+            {time && availability?.tables && !recommendation &&
               <button className="cafe-button cafe-button-outline" value="wait">{t("waitJoin")}</button>}
           </div>
         </fieldset>
