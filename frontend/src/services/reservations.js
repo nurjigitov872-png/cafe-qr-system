@@ -10,8 +10,10 @@ export async function reservationRequest(path, { method = "GET", body, admin, to
     method, headers, signal, redirect: "error", cache: "no-store", body: body && JSON.stringify(body),
   });
   if (!response.ok) {
+    const { code } = await response.json().catch(() => ({}));
     const error = new Error("Reservation request failed");
     error.status = response.status;
+    error.code = code;
     throw error;
   }
   return response.json();

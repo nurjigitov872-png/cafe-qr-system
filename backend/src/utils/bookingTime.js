@@ -1,4 +1,5 @@
 const MINUTE = 60_000;
+const checkInLeadMs = 30 * MINUTE;
 const dayFormatter = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Asia/Bishkek", year: "numeric", month: "2-digit", day: "2-digit",
 });
@@ -38,4 +39,6 @@ function slotsFor(day, time, settings, now = Date.now()) {
   return { startsAt, endsAt, slots, holdUntil: new Date(Math.min(+startsAt, now + settings.holdMinutes * MINUTE)) };
 }
 
-module.exports = { BookingError, dayStart, timeOptions, slotsFor };
+const checkInOpensAt = startsAt => new Date(+startsAt - checkInLeadMs);
+
+module.exports = { BookingError, dayStart, timeOptions, slotsFor, checkInLeadMs, checkInOpensAt };

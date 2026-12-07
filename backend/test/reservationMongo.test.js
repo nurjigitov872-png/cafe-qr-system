@@ -114,7 +114,7 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
       Object.assign(process.env, { APP_ENV: "staging", SMART_TELEGRAM_ENABLED: "true", CUSTOMER_TELEGRAM_ENABLED: "true" });
       try {
         const adminStage = signToken({ role: "admin" }, process.env.ADMIN_USERNAME);
-        const read = async range => (await request("/admin/calendar?day=" + day + "&range=" + range, "GET", null, adminStage)).json();
+        const read = async (range, selectedDay = day) => (await request("/admin/calendar?day=" + selectedDay + "&range=" + range, "GET", null, adminStage)).json();
         const calendar = await read("month");
         assert.equal(calendar.tables.length, 12);
         assert.equal(calendar.zones.length, 4);
@@ -153,7 +153,15 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
         assert.equal((await checkTicket(ticket)).status, 409);
         assert.equal((await checkTicket(ticket.slice(0, -2) + (ticket.at(-2) === "A" ? "B" : "A") + ticket.at(-1))).status, 404);
         assert.equal((await request("/admin/" + winner.reservation.id, "PATCH", { status: "confirmed" }, adminStage)).status, 200);
-        assert.equal((await checkTicket(ticket)).status, 200);
+        const verified = await checkTicket(ticket);
+        assert.equal(verified.status, 200);
+        const scanned = await verified.json();
+        assert.equal(+new Date(scanned.checkInOpensAt), +new Date(scanned.startsAt) - 30 * 60_000);
+        const change = status => request("/admin/" + winner.reservation.id, "PATCH", { status }, adminStage);
+        const tooEarly = await change("arrived");
+        assert.equal(tooEarly.status, 409);
+        assert.equal((await tooEarly.json()).code, "check_in_too_early");
+        assert.equal((await (await checkTicket(ticket)).json()).status, "confirmed");
         assert.equal((await edit({ action: "archive", revision: 3, number: 1 })).status, 409);
 
         const waiting = async () => request("/waiting-list", "POST", { ...body, guestCount: 10, time: "18:00" });
@@ -177,8 +185,45 @@ test("isolated MongoDB enforces booking, delivery, payment and notification rule
         const jobs = await Job.find({ _id: { $in: ["new", "confirmed", "reminder"].map(kind => `reservation:${telegram._id}:${kind}`) } }).lean();
         assert.equal(jobs.length, 3);
         assert.ok(jobs.every(job => !job.chat && service.reservationRecipient(job.reservationRecipient) === "12345678"));
-        assert.equal((await request("/" + winner.reservation.id + "/cancel", "PATCH", null, winner.token)).status, 200);
-        assert.equal((await checkTicket(ticket)).status, 409);
+        const checkInNow = Date.now();
+        const startsAt = new Date(checkInNow + 30 * 60_000);
+        const checkInDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bishkek" }).format(startsAt);
+        const availability = async () => {
+          const time = concurrent[0].ok ? "11:00" : "11:30";
+          const response = await request("/availability?" + new URLSearchParams({ day, time, guests: 2 }));
+          assert.equal(response.status, 200);
+          return (await response.json()).tables.find(entry => entry.number === 1).state;
+        };
+        await Reservation.updateOne({ _id: winner.reservation.id }, { $set: {
+          startsAt, endsAt: new Date(checkInNow + 120 * 60_000),
+        } });
+        const arrivals = await Promise.all([change("arrived"), change("arrived")]);
+        assert.deepEqual(arrivals.map(response => response.status), [200, 200]);
+        assert.equal((await arrivals[0].json()).status, "arrived");
+        assert.equal((await (await checkTicket(ticket)).json()).status, "arrived");
+        assert.equal((await (await request("/" + winner.reservation.id, "GET", null, winner.token)).json()).status, "arrived");
+        const arrivedCalendar = await read("day", checkInDay);
+        assert.equal(arrivedCalendar.tables.find(table => table.number === 1).state, "booked");
+        assert.equal(arrivedCalendar.reservations.find(entry => entry.id === winner.reservation.id).status, "arrived");
+        assert.equal(await availability(), "booked");
+        assert.equal(await telegramAdmin.countDocuments({ entityId: winner.reservation.id, kind: "reservation.arrived" }), 1);
+        assert.ok(await TableSlot.countDocuments({ reservationId: winner.reservation.id }));
+        const completions = await Promise.all([change("completed"), change("completed")]);
+        assert.deepEqual(completions.map(response => response.status), [200, 200]);
+        assert.equal((await completions[0].json()).status, "completed");
+        assert.equal(await TableSlot.countDocuments({ reservationId: winner.reservation.id }), 0);
+        assert.equal(await telegramAdmin.countDocuments({ entityId: winner.reservation.id, kind: "reservation.completed" }), 1);
+        const completedCalendar = await read("day", checkInDay);
+        assert.equal(completedCalendar.tables.find(table => table.number === 1).state, "free");
+        assert.equal(completedCalendar.reservations.find(entry => entry.id === winner.reservation.id).status, "completed");
+        assert.equal(await availability(), "free");
+        const ownerAfter = await (await request("/" + winner.reservation.id, "GET", null, winner.token)).json();
+        assert.equal(ownerAfter.status, "completed");
+        assert.equal(ownerAfter.ticket, undefined);
+        assert.equal((await (await checkTicket(ticket)).json()).status, "completed");
+        const replay = await change("arrived");
+        assert.equal(replay.status, 409);
+        assert.equal((await replay.json()).code, "check_in_closed");
         assert.equal((await request("/waiting-list/" + queued.wait.id + "/cancel", "PATCH", null, queued.token)).status, 200);
         await service.changeReservation(telegram._id, "cancelled");
         assert.equal(await telegramAdmin.countDocuments({ entityId: String(telegram._id), kind: "reservation.reminder" }), 0);

@@ -113,7 +113,13 @@ export default function ReservationPage() {
     }
     void load();
     const timer = setInterval(load, 8000);
-    return () => { clearInterval(timer); controller.abort(); };
+    const resume = () => { if (document.visibilityState === "visible") void load(); };
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", resume);
+    };
   }, [entryId, token, tab]);
 
   useEffect(() => {
@@ -195,6 +201,8 @@ export default function ReservationPage() {
         <QRCode value={reservation.ticket} size={172} title={t("bookingTicket")} />
       </div>}
       {reservation?.ticket && <p>{t("showTicket")}</p>}
+      {reservation?.status === "confirmed" && +new Date(reservation.checkInOpensAt) > Date.now() &&
+        <p>{t("check_in_too_early")} {t("checkInOpens")} · {bookingTime(reservation.checkInOpensAt, language)} (UTC+6)</p>}
       {reservation?.preorder?.length > 0 && <p>{reservation.preorder.map(item => `${item.qty} × ${item.name}`).join(", ")}</p>}
       <div className="reservation-actions">
         {inactive.includes(entry.status) && <button className="cafe-button cafe-button-primary" onClick={startAgain}>{t("title")}</button>}

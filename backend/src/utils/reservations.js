@@ -6,7 +6,7 @@ const Reservation = require("../models/Reservation");
 const TableSlot = require("../models/TableSlot");
 const ReservationWait = require("../models/ReservationWait");
 const { Job } = require("../models/CustomerTelegram");
-const { BookingError } = require("./bookingTime");
+const { BookingError, checkInLeadMs, checkInOpensAt } = require("./bookingTime");
 const { enqueueReservationEvent, removeQueuedReservationReminder } = require("./smartTelegram");
 const { publicTable } = require("./reservationDetails");
 
@@ -182,7 +182,7 @@ async function changeReservation(id, status) {
     const transitions = {
       confirmed: { status: "pending", holdUntil: { $gt: now } },
       cancelled: { status: { $in: ["pending", "confirmed"] }, startsAt: { $gt: now } },
-      arrived: { status: "confirmed", startsAt: { $lte: new Date(+now + 30 * 60_000) }, endsAt: { $gt: now } },
+      arrived: { status: "confirmed", startsAt: { $lte: new Date(+now + checkInLeadMs) }, endsAt: { $gt: now } },
       completed: { status: "arrived" },
       no_show: { status: "confirmed", startsAt: { $lte: now } },
     };
@@ -191,7 +191,22 @@ async function changeReservation(id, status) {
     const update = status === "cancelled" ? { $set: { status }, $unset: { contact: 1 } } : { $set: { status } };
     const reservation = await Reservation.findOneAndUpdate({ _id: id, ...filter }, update,
       { new: status !== "cancelled", session }).select("+contact");
-    if (!reservation) throw new BookingError(409, "conflict");
+    if (!reservation) {
+      if (status === "arrived" || status === "completed") {
+        const current = await Reservation.findById(id).session(session);
+        if (!current) throw new BookingError(404, "missing");
+        if (current.status === status) return current;
+        if (status === "arrived") {
+          if (current.status === "completed" || (current.status === "confirmed" && current.endsAt <= now)) {
+            throw new BookingError(409, "check_in_closed");
+          }
+          if (current.status === "confirmed" && checkInOpensAt(current.startsAt) > now) {
+            throw new BookingError(409, "check_in_too_early");
+          }
+        }
+      }
+      throw new BookingError(409, "conflict");
+    }
     reservation.status = status;
     if (["cancelled", "completed", "no_show"].includes(status)) await TableSlot.deleteMany({ reservationId: id }, { session });
     if (["cancelled", "arrived", "no_show"].includes(status) && reservation.reminderQueuedAt) {

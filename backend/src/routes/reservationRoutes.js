@@ -5,7 +5,7 @@ const Reservation = require("../models/Reservation");
 const TableSlot = require("../models/TableSlot");
 const ReservationWait = require("../models/ReservationWait");
 const { requireAdmin, signToken, verifyToken } = require("../middleware/auth");
-const { BookingError, dayStart, timeOptions, slotsFor } = require("../utils/bookingTime");
+const { BookingError, dayStart, timeOptions, slotsFor, checkInOpensAt } = require("../utils/bookingTime");
 const { createReservation, changeReservation, expireReservations, encryptContact, revealContact,
   reservationIdentity, planKey } = require("../utils/reservations");
 const { publicTable, reservationDetails, ticketFor, ticketId } = require("../utils/reservationDetails");
@@ -35,6 +35,7 @@ function handle(action) {
 function view(record, owner = false) {
   const { _id, tableNumber, guestCount, startsAt, endsAt, status, holdUntil, occasion, preorder } = record;
   return { id: String(_id), tableNumber, guestCount, startsAt, endsAt, status, holdUntil, occasion, preorder,
+    checkInOpensAt: checkInOpensAt(startsAt),
     ...(owner && ["pending", "confirmed", "arrived"].includes(status) && { ticket: ticketFor(_id) }) };
 }
 
@@ -175,9 +176,9 @@ router.put("/admin/layout", requireAdmin, handle(async (req, res) => {
 router.post("/admin/ticket", requireAdmin, handle(async (req, res) => {
   const id = ticketId(req.body?.ticket);
   if (!id) throw new BookingError(404, "missing");
-  const record = await Reservation.findOne({ _id: id, status: { $in: ["confirmed", "arrived"] },
-    endsAt: { $gt: new Date() } });
+  const record = await Reservation.findOne({ _id: id, status: { $in: ["confirmed", "arrived", "completed"] } });
   if (!record) throw new BookingError(409, "conflict");
+  if (record.status === "confirmed" && record.endsAt <= new Date()) throw new BookingError(409, "check_in_closed");
   res.json(view(record));
 }));
 
@@ -201,7 +202,9 @@ router.get("/admin/calendar", requireAdmin, handle(async (req, res) => {
       .select("+contact").sort({ startsAt: 1 }).lean(),
     ReservationWait.find({ startsAt: { $gte: new Date(startsAt), $lt: new Date(endsAt) }, status: { $in: ["waiting", "available"] } })
       .select("+contact").sort({ startsAt: 1, createdAt: 1 }).limit(100).lean(),
-    Reservation.distinct("tableNumber", { status: { $in: ["confirmed", "arrived"] }, startsAt: { $lte: now }, endsAt: { $gt: now } }),
+    Reservation.distinct("tableNumber", { $or: [
+      { status: "arrived" }, { status: "confirmed", startsAt: { $lte: now }, endsAt: { $gt: now } },
+    ] }),
   ]);
   const active = reservations.filter(record => ["pending", "confirmed", "arrived", "completed"].includes(record.status));
   const hourly = new Map();

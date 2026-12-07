@@ -1,4 +1,12 @@
 const labels = {
+  check_in_too_early: ["Азыр келүүнү белгилөөгө эрте. Каттоо брондоо убактысына 30 мүнөт калганда ачылат.", "Отметить приход пока рано. Регистрация открывается за 30 минут до брони.", "Check-in opens 30 minutes before the reservation.", "Giriş rezervasyondan 30 dakika önce açılır."],
+  check_in_closed: ["Бул брондоо үчүн келүүнү каттоо жабык.", "Регистрация для этой брони закрыта.", "Check-in is closed for this reservation.", "Bu rezervasyon için giriş kapalı."],
+  checkInOpens: ["Келүүнү каттоо ачылат", "Регистрация откроется", "Check-in opens at", "Girişin açılacağı saat"],
+  arriving: ["Келүү катталууда…", "Регистрируем приход…", "Checking guests in…", "Giriş kaydediliyor…"],
+  completing: ["Брондоо аяктап жатат…", "Завершаем бронь…", "Completing reservation…", "Rezervasyon tamamlanıyor…"],
+  checkInSuccess: ["Коноктордун келгени катталды.", "Приход гостей зарегистрирован.", "Guests checked in.", "Misafirlerin girişi kaydedildi."],
+  completionSuccess: ["Брондоо аяктады, стол бошотулду.", "Бронь завершена, стол освобождён.", "Reservation completed. The table is available.", "Rezervasyon tamamlandı. Masa boş."],
+  reservationSaved: ["Брондоо статусу жаңыртылды.", "Статус брони обновлён.", "Reservation status updated.", "Rezervasyon durumu güncellendi."],
   chooseTable: ["Столду тандаңыз", "Выберите столик", "Choose your table", "Masanızı seçin"],
   reservationDetails: ["Брондоо маалыматы", "Детали брони", "Reservation details", "Rezervasyon ayrıntıları"],
   layoutIntro: ["Столду картадан тандаңыз же сунушту колдонуңуз.", "Выберите стол на схеме или воспользуйтесь рекомендацией.", "Select a table on the plan or use the recommendation.", "Plandan masa seçin veya öneriyi kullanın."],
@@ -83,4 +91,11 @@ const labels = {
 export function reservationLabel(language, key) {
   const index = ["ky", "ru", "en", "tr"].indexOf(language);
   return labels[key]?.[Math.max(index, 0)] ?? key;
+}
+
+export function reservationErrorKey(error) {
+  if (["check_in_too_early", "check_in_closed"].includes(error?.code)) return error.code;
+  if ([404, 409].includes(error?.status)) return "conflict";
+  if (error?.status === 400) return "invalid";
+  return "error";
 }

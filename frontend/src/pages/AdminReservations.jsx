@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import AdminLayout from "../components/AdminLayout";
 import ReservationLayoutEditor from "../components/ReservationLayoutEditor";
 import ReservationTicketCheck from "../components/ReservationTicketCheck";
-import { reservationLabel } from "../i18n/reservations";
+import { reservationErrorKey, reservationLabel } from "../i18n/reservations";
 import useCustomerPreferences from "../i18n/useCustomerPreferences";
 import { bookingDay, bookingTime, reservationRequest } from "../services/reservations";
 import useAdminAuth from "./useAdminAuth";
@@ -27,28 +27,51 @@ export default function AdminReservations() {
   const [editing, setEditing] = useState(false);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
   useEffect(() => {
     if (!day) return;
     const controller = new AbortController();
-    reservationRequest("/admin/calendar?" + new URLSearchParams({ day, range }), { admin: true, signal: controller.signal })
-      .then(value => { if (!controller.signal.aborted) setCalendar(value); })
-      .catch(() => { if (!controller.signal.aborted) setError("error"); });
-    return () => controller.abort();
+    let pending = false;
+    async function load() {
+      if (pending || locked.current) return;
+      pending = true;
+      try {
+        const value = await reservationRequest("/admin/calendar?" + new URLSearchParams({ day, range }),
+          { admin: true, signal: controller.signal });
+        if (!controller.signal.aborted && !locked.current) setCalendar(value);
+      } catch { if (!controller.signal.aborted) setError("error"); }
+      finally { pending = false; }
+    }
+    void load();
+    const timer = setInterval(load, 8000);
+    const resume = () => { if (document.visibilityState === "visible") void load(); };
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", resume);
+    };
   }, [day, range, revision]);
 
   const refresh = () => setRevision(value => value + 1);
-  async function mutate(path, method, body) {
+  async function mutate(path, method, body, reportError = setError) {
     if (locked.current) return null;
     locked.current = true;
     setBusy(true);
     setError("");
+    setNotice("");
     try { return await reservationRequest(path, { admin: true, method, body }); }
-    catch (reason) { setError(reason.status === 409 ? "conflict" : reason.status === 400 ? "invalid" : "error"); return null; }
+    catch (reason) { reportError(reservationErrorKey(reason)); return null; }
     finally { locked.current = false; setBusy(false); refresh(); }
   }
-  const update = (id, status) => mutate("/admin/" + id, "PATCH", { status });
+  const update = async (id, status, reportError) => {
+    const record = await mutate("/admin/" + id, "PATCH", { status }, reportError);
+    if (record && !reportError) setNotice(status === "arrived" ? "checkInSuccess" :
+      status === "completed" ? "completionSuccess" : "reservationSaved");
+    return record;
+  };
   const layoutUpdate = body => mutate("/admin/layout", "PUT", { ...body, revision: calendar.revision });
 
   const days = new Map();
@@ -73,6 +96,7 @@ export default function AdminReservations() {
   }}>{t("refresh")}</button>}>
     <div className="smart-dashboard reservation-admin">
       {error && <p role="alert" className="pos-alert">{t(error)}</p>}
+      {notice && <p role="status">{t(notice)}</p>}
       <section className="pos-panel">
         <div className="reservation-actions">
           <label className="pos-field">{t("day")} (UTC+6)<input type="date" value={day} onChange={event => {
@@ -122,7 +146,8 @@ export default function AdminReservations() {
               </div>
               <div className="reservation-actions">
                 {actions[reservation.status]?.filter(([status]) => {
-                  if (status === "arrived") return +new Date(reservation.startsAt) <= Date.now() + 30 * 60_000 && +new Date(reservation.endsAt) > Date.now();
+                  if (status === "arrived") return (reservation.checkInOpensAt ? +new Date(reservation.checkInOpensAt) :
+                    +new Date(reservation.startsAt) - 30 * 60_000) <= Date.now() && +new Date(reservation.endsAt) > Date.now();
                   if (status === "no_show") return +new Date(reservation.startsAt) <= Date.now();
                   if (status === "cancelled") return +new Date(reservation.startsAt) > Date.now();
                   return true;
@@ -141,7 +166,7 @@ export default function AdminReservations() {
             {wait.contact && <small>{wait.contact.name} · {wait.contact.phone}</small>}
           </div></article>)}
         </section>
-        <ReservationTicketCheck busy={busy} onArrive={update} t={t} />
+        <ReservationTicketCheck busy={busy} onUpdate={update} t={t} language={language} />
       </>}
     </div>
   </AdminLayout>;
